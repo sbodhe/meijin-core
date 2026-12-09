@@ -155,3 +155,67 @@ def test_cli_compile_checkpoints_and_writes_artifact(
         ["compile", str(source_path), "--format", "invalid_fmt", "--contract", str(contract_path)],
     )
     assert invalid.exit_code == 2
+
+
+def test_cli_publish_and_sync_metrics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = tmp_path / ".meijin" / "store.db"
+    db = Database(db_path)
+    db.migrate()
+    db.save_draft_run(
+        run_id="run-pub-1",
+        source_hash="hash-pub",
+        status="passed",
+        draft_text="Local SQLite replaces fragile container stacks for single-user AI tools.",
+        citations=[],
+    )
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        payload = {
+            "stances": [
+                {
+                    "topic_cluster": "local-storage",
+                    "position_summary": "Local SQLite replaces container stacks.",
+                }
+            ]
+        }
+        return {
+            "choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {"prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50},
+            "cost_usd": 0.0002,
+        }
+
+    async def fake_embedding(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "data": [{"embedding": [1.0, 0.0, 0.0]}],
+            "usage": {"prompt_tokens": 10, "total_tokens": 10},
+            "cost_usd": 0.0001,
+        }
+
+    monkeypatch.setattr(
+        "meijin.cli.LLMClient",
+        lambda **kwargs: LLMClient(
+            completion_fn=fake_completion,
+            embedding_fn=fake_embedding,
+            **kwargs,
+        ),
+    )
+
+    pub_res = runner.invoke(app, ["publish", "run-pub-1", "--db-path", str(db_path)])
+    assert pub_res.exit_code == 0, pub_res.stdout
+    assert "Published run-pub-1" in pub_res.stdout
+    assert "stances=1" in pub_res.stdout
+
+    csv_path = tmp_path / "metrics.csv"
+    csv_path.write_text(
+        "post_id,published_at,hook_pattern,format,content_pillar,"
+        "impressions,saves,substantive_comments,profile_visits\n"
+        "p1,2026-04-01T10:00:00Z,metric_lead,short_post,engineering,1000,10,5,10\n",
+        encoding="utf-8",
+    )
+    sync_res = runner.invoke(app, ["sync-metrics", str(csv_path), "--db-path", str(db_path)])
+    assert sync_res.exit_code == 0, sync_res.stdout
+    assert "Lift by Hook Pattern" in sync_res.stdout
+    assert "metric_lead" in sync_res.stdout

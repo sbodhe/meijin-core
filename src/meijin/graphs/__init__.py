@@ -1,5 +1,13 @@
 """Explicit async compilation, stance memory, and attribution graphs."""
 
+from meijin.graphs.attribution_graph import (
+    AttributionReport,
+    GroupLiftRow,
+    compute_signal_score,
+    format_lift_table,
+    parse_metrics_csv,
+    run_attribution_graph,
+)
 from meijin.graphs.compile_graph import (
     DEFAULT_DRAFTS_DIR,
     MAX_RETRIES,
@@ -15,19 +23,43 @@ from meijin.graphs.compile_graph import (
     run_compile_graph,
     verify_extracted_claims,
 )
+from meijin.graphs.stance_graph import (
+    DEFAULT_CONFLICT_SIMILARITY,
+    ConflictResolution,
+    ExtractedStance,
+    ExtractedStancesPayload,
+    PublishResult,
+    classify_stance_relation,
+    extract_stances,
+    run_stance_graph,
+)
 
 __all__ = [
+    "DEFAULT_CONFLICT_SIMILARITY",
     "DEFAULT_DRAFTS_DIR",
     "MAX_RETRIES",
+    "AttributionReport",
     "ClaimCitation",
     "CompileResult",
+    "ConflictResolution",
     "CriticResult",
     "DraftPayload",
     "ExtractedClaimsPayload",
+    "ExtractedStance",
+    "ExtractedStancesPayload",
     "GroundingResult",
+    "GroupLiftRow",
+    "PublishResult",
     "RetryLogEntry",
     "StanceHint",
     "TargetFormat",
+    "classify_stance_relation",
+    "compute_signal_score",
+    "extract_stances",
+    "format_lift_table",
+    "parse_metrics_csv",
+    "run_attribution_graph",
     "run_compile_graph",
+    "run_stance_graph",
     "verify_extracted_claims",
 ]

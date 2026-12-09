@@ -16,6 +16,7 @@ T = TypeVar("T", bound=BaseModel)
 
 DEFAULT_FAST_MODEL = "anthropic/claude-3-5-haiku-latest"
 DEFAULT_FRONTIER_MODEL = "anthropic/claude-sonnet-4-6"
+DEFAULT_EMBEDDING_MODEL = "openai/text-embedding-3-small"
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*", flags=re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
@@ -118,6 +119,15 @@ def _extract_cost_usd(response: Any) -> float:
 
 
 CompletionFn = Callable[..., Awaitable[Any]]
+EmbeddingFn = Callable[..., Awaitable[Any]]
+
+
+def _extract_embedding_vector(response: Any) -> list[float]:
+    """Extract float embedding vector from a LiteLLM embedding response or dict."""
+    data = response["data"] if isinstance(response, dict) else response.data
+    first = data[0]
+    vector = first["embedding"] if isinstance(first, dict) else first.embedding
+    return [float(value) for value in vector]
 
 
 class LLMClient:
@@ -128,15 +138,21 @@ class LLMClient:
         *,
         fast_model: str | None = None,
         frontier_model: str | None = None,
+        embedding_model: str | None = None,
         temperature: float = 0.2,
         completion_fn: CompletionFn | None = None,
+        embedding_fn: EmbeddingFn | None = None,
     ) -> None:
         self.fast_model = fast_model or os.getenv("MEIJIN_FAST_MODEL", DEFAULT_FAST_MODEL)
         self.frontier_model = frontier_model or os.getenv(
             "MEIJIN_FRONTIER_MODEL", DEFAULT_FRONTIER_MODEL
         )
+        self.embedding_model = embedding_model or os.getenv(
+            "MEIJIN_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL
+        )
         self.temperature = temperature
         self._completion_fn: CompletionFn = completion_fn or litellm.acompletion
+        self._embedding_fn: EmbeddingFn = embedding_fn or litellm.aembedding
         self.cost_tracker = RunCostTracker()
 
     def model_for_tier(self, tier: ModelTier) -> str:
@@ -183,3 +199,16 @@ class LLMClient:
         raw_text = _extract_response_text(response)
         json_text = extract_json_payload(raw_text)
         return response_model.model_validate_json(json_text)
+
+    async def embed(self, text: str, *, model: str | None = None) -> list[float]:
+        """Generate a dense float embedding vector via LiteLLM."""
+        active_model = model or self.embedding_model
+        response = await self._embedding_fn(model=active_model, input=[text])
+        prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
+        cost_usd = _extract_cost_usd(response)
+        self.cost_tracker.prompt_tokens += prompt_tokens
+        self.cost_tracker.completion_tokens += completion_tokens
+        self.cost_tracker.total_tokens += total_tokens
+        self.cost_tracker.total_cost_usd = round(self.cost_tracker.total_cost_usd + cost_usd, 8)
+        self.cost_tracker.call_count += 1
+        return _extract_embedding_vector(response)

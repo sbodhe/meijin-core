@@ -10,6 +10,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from meijin.graphs.stance_graph import (
+    DEFAULT_CONFLICT_SIMILARITY,
+    classify_stance_relation,
+)
 from meijin.ingest.parser import ParsedSource
 from meijin.linters.voice_linter import lint_text
 from meijin.llm.client import LLMClient
@@ -21,6 +25,7 @@ TargetFormat = Literal["short_post", "long_post", "carousel", "thread"]
 
 DEFAULT_DRAFTS_DIR = Path(".meijin/drafts")
 MAX_RETRIES = 3
+REPETITION_SIMILARITY_THRESHOLD = 0.88
 
 FORMAT_GUIDELINES: dict[TargetFormat, str] = {
     "short_post": (
@@ -176,9 +181,54 @@ async def _stance_check_node(
     db: Database,
     llm_client: LLMClient,
 ) -> list[StanceHint]:
-    """Query active stances for repetition warnings or evolution hooks (stubbed until Week 3)."""
-    _ = (claims, db, llm_client)
-    return []
+    """Query active stances via sqlite-vec and return repetition warnings or evolution hooks."""
+    if not claims or not db.list_stances(status="active"):
+        return []
+
+    query_text = " ".join(claim.claim_text for claim in claims)
+    query_embedding = await llm_client.embed(query_text)
+    matches = db.search_stances_vector(query_embedding, status="active", limit=5)
+
+    hints: list[StanceHint] = []
+    for match in matches:
+        similarity = float(match.get("similarity", 0.0))
+        if similarity <= DEFAULT_CONFLICT_SIMILARITY:
+            continue
+
+        stance_id = str(match["id"])
+        existing_summary = str(match["position_summary"])
+        resolution = await classify_stance_relation(
+            new_position=query_text,
+            existing_position=existing_summary,
+            llm_client=llm_client,
+        )
+
+        if resolution.relation == "contradicts":
+            hints.append(
+                StanceHint(
+                    kind="evolution_hook",
+                    stance_id=stance_id,
+                    similarity=min(max(similarity, 0.0), 1.0),
+                    message=(
+                        f"New claims contradict prior stance ({existing_summary}). "
+                        f"Frame this explicitly as an evolution in thinking: {resolution.rationale}"
+                    ),
+                )
+            )
+        elif similarity > REPETITION_SIMILARITY_THRESHOLD:
+            hints.append(
+                StanceHint(
+                    kind="repetition",
+                    stance_id=stance_id,
+                    similarity=min(max(similarity, 0.0), 1.0),
+                    message=(
+                        f"High overlap ({similarity:.2f}) with active stance ({existing_summary}). "
+                        "Bring a fresh angle or concrete new evidence instead of repeating it."
+                    ),
+                )
+            )
+
+    return hints
 
 
 async def _draft_node(

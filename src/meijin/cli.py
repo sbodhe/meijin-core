@@ -8,7 +8,9 @@ from typing import Annotated, Literal, cast
 
 import typer
 
+from meijin.graphs.attribution_graph import format_lift_table, run_attribution_graph
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR, TargetFormat, run_compile_graph
+from meijin.graphs.stance_graph import run_stance_graph
 from meijin.ingest.parser import parse_source_file
 from meijin.linters.voice_linter import (
     DEFAULT_CONTRACT_PATH,
@@ -159,6 +161,57 @@ def compile_draft(
         f"critic={result.critic_score} retries={result.retry_count} "
         f"cost=${result.token_cost_usd:.6f}"
     )
+
+
+@app.command()
+def publish(
+    run_id: Annotated[str, typer.Argument(help="Draft run_id to mark published.")],
+    db_path: Annotated[
+        Path,
+        typer.Option("--db-path", help="Path to local SQLite store."),
+    ] = DEFAULT_DB_PATH,
+    fast_model: Annotated[
+        str | None,
+        typer.Option("--fast-model", help="Override fast LiteLLM model."),
+    ] = None,
+    embedding_model: Annotated[
+        str | None,
+        typer.Option("--embedding-model", help="Override embedding model."),
+    ] = None,
+) -> None:
+    """Mark a draft run published and run Graph B stance extraction + conflict resolution."""
+    db = Database(db_path)
+    db.migrate()
+    llm_client = LLMClient(fast_model=fast_model, embedding_model=embedding_model)
+    try:
+        result = asyncio.run(run_stance_graph(run_id=run_id, db=db, llm_client=llm_client))
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"Published {result.run_id} | stances={len(result.stances_created)} "
+        f"edges={len(result.edges_created)} evolved={len(result.evolved_stance_ids)} "
+        f"cost=${result.token_cost_usd:.6f}"
+    )
+
+
+@app.command(name="sync-metrics")
+def sync_metrics(
+    metrics_csv: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=True, dir_okay=False, readable=True),
+    ],
+    db_path: Annotated[
+        Path,
+        typer.Option("--db-path", help="Path to local SQLite store."),
+    ] = DEFAULT_DB_PATH,
+) -> None:
+    """Ingest telemetry CSV, compute signal_score, and print rolling lift tables."""
+    db = Database(db_path)
+    db.migrate()
+    report = run_attribution_graph(metrics_csv, db)
+    typer.echo(format_lift_table(report))
 
 
 if __name__ == "__main__":
