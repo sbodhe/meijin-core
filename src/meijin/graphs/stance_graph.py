@@ -56,7 +56,7 @@ async def extract_stances(draft_text: str, llm_client: LLMClient) -> list[Extrac
         ),
         user_prompt=f"PUBLISHED DRAFT:\n{draft_text}\n\nExtract 1-3 atomic stances.",
         response_model=ExtractedStancesPayload,
-        max_tokens=800,
+        max_tokens=4096,
     )
     return payload.stances[:3]
 
@@ -81,7 +81,7 @@ async def classify_stance_relation(
             "Classify relation (supports | refines | contradicts) and give a concise rationale."
         ),
         response_model=ConflictResolution,
-        max_tokens=300,
+        max_tokens=2048,
     )
 
 

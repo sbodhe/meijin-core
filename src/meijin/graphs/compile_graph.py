@@ -171,7 +171,7 @@ async def _extract_node(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         response_model=ExtractedClaimsPayload,
-        max_tokens=2000,
+        max_tokens=8192,
     )
     return verify_extracted_claims(payload.claims, source.raw_text, source.artifact.id)
 
@@ -287,7 +287,7 @@ async def _draft_node(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         response_model=DraftPayload,
-        max_tokens=2000,
+        max_tokens=8192,
     )
 
 
@@ -314,7 +314,7 @@ async def _critic_and_verify_node(
             "Score adherence to the structural rules (0.0-1.0)."
         ),
         response_model=CriticResult,
-        max_tokens=600,
+        max_tokens=4096,
     )
 
     grounding_coro = llm_client.complete_structured(
@@ -330,7 +330,7 @@ async def _critic_and_verify_node(
             "Verify grounding. Set passed=false if any factual claim lacks a matching claim_id."
         ),
         response_model=GroundingResult,
-        max_tokens=600,
+        max_tokens=4096,
     )
 
     critic, grounding = await asyncio.gather(critic_coro, grounding_coro)

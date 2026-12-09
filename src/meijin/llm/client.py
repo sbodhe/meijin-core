@@ -12,6 +12,8 @@ import litellm
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
+litellm.drop_params = True
+
 ModelTier = Literal["fast", "frontier"]
 T = TypeVar("T", bound=BaseModel)
 
@@ -168,7 +170,7 @@ class LLMClient:
         system_prompt: str,
         user_prompt: str,
         response_model: type[T],
-        max_tokens: int = 2000,
+        max_tokens: int = 8192,
     ) -> T:
         """Invoke LiteLLM and validate the structured JSON response against a Pydantic model."""
         model = self.model_for_tier(tier)
@@ -180,15 +182,19 @@ class LLMClient:
             f"{schema_json}"
         )
 
-        response = await self._completion_fn(
-            model=model,
-            messages=[
+        call_kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": [
                 {"role": "system", "content": structured_system},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=self.temperature,
-            max_tokens=max_tokens,
-        )
+            "temperature": self.temperature,
+            "max_tokens": max_tokens,
+        }
+        if self._completion_fn is litellm.acompletion:
+            call_kwargs["response_format"] = response_model
+
+        response = await self._completion_fn(**call_kwargs)
 
         prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
         cost_usd = _extract_cost_usd(response)
