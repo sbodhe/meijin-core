@@ -92,6 +92,17 @@ def test_filler_opener_and_ai_signposting_detected() -> None:
     assert (3, "no_ai_signposting") in rule_ids
 
 
+def test_nobody_trope_pattern_detected() -> None:
+    contract = default_voice_contract()
+    draft = (
+        "There is a hidden tax nobody puts on the executive dashboard today.\n"
+        "Teams keep shipping features nobody asked for while core workflows stall.\n"
+    )
+    violations = lint_text(draft, contract)
+    nobody_lines = [v.line_number for v in violations if v.rule_id == "no_nobody_trope"]
+    assert nobody_lines == [1, 2]
+
+
 @pytest.mark.parametrize(
     "phrase",
     [

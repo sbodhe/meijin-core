@@ -50,6 +50,17 @@ def default_voice_contract() -> VoiceContract:
                 pattern=r"\b(?:in conclusion|to summarize|in summary|as an ai)\b",
                 message="Avoid AI signposting and assistant meta-commentary.",
             ),
+            BannedPattern(
+                id="no_nobody_trope",
+                pattern=(
+                    r"\bnobody (?:puts|talks about|asked for|is talking about"
+                    r"|tells you|mentions|wants to admit)\b"
+                ),
+                message=(
+                    "Avoid AI-cliche 'nobody ...' framing "
+                    "(e.g., 'nobody talks about', 'nobody asked for')."
+                ),
+            ),
         ],
         banned_phrases=[
             "leverage",

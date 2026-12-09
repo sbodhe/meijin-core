@@ -16,6 +16,9 @@ banned_patterns:
   - id: no_ai_signposting
     pattern: "\\b(?:in conclusion|to summarize|in summary|as an ai)\\b"
     message: "Avoid AI signposting and assistant meta-commentary."
+  - id: no_nobody_trope
+    pattern: "\\bnobody (?:puts|talks about|asked for|is talking about|tells you|mentions|wants to admit)\\b"
+    message: "Avoid AI-cliche 'nobody ...' framing (e.g., 'nobody talks about', 'nobody asked for')."
 banned_phrases:
   - leverage
   - utilize
