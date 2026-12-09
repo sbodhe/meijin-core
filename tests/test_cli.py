@@ -1,12 +1,17 @@
-"""Unit tests for the Typer CLI commands (meijin init and meijin lint)."""
+"""Unit tests for the Typer CLI commands."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
+import pytest
 from typer.testing import CliRunner
 
 from meijin.cli import app
+from meijin.llm.client import LLMClient
+from meijin.storage.db import Database
 
 runner = CliRunner()
 
@@ -66,3 +71,87 @@ def test_cli_lint_passes_on_clean_draft_and_fails_on_violations(tmp_path: Path) 
     assert "no_em_dash" in bad_result.stdout
     assert "banned_phrase" in bad_result.stdout
     assert "no_filler_opener" in bad_result.stdout
+
+
+def test_cli_compile_checkpoints_and_writes_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = tmp_path / ".meijin" / "store.db"
+    contract_path = tmp_path / "voice_contract.yaml"
+    drafts_dir = tmp_path / ".meijin" / "drafts"
+    source_path = tmp_path / "note.md"
+    source_path.write_text(
+        "Our local SQLite vector index reduced p95 latency from 210ms to 19ms.\n",
+        encoding="utf-8",
+    )
+
+    runner.invoke(app, ["init", "--db-path", str(db_path), "--contract", str(contract_path)])
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        system = kwargs["messages"][0]["content"].lower()
+        if "extract verifiable atomic claims" in system:
+            payload: dict[str, Any] = {
+                "claims": [
+                    {
+                        "id": "clm-1",
+                        "source_id": "src-test",
+                        "claim_text": "Local SQLite vector index reduced p95 latency to 19ms.",
+                        "exact_quote": "reduced p95 latency from 210ms to 19ms",
+                        "char_offset": 0,
+                        "confidence": 0.99,
+                    }
+                ]
+            }
+        elif "drafting publishable content" in system:
+            payload = {
+                "draft_text": (
+                    "Moving our vector index into local SQLite cut p95 latency from 210ms "
+                    "down to 19ms.\n"
+                    "We removed remote network hops without adding any extra container services.\n"
+                ),
+                "citations": [{"claim_id": "clm-1", "excerpt": "210ms down to 19ms"}],
+            }
+        elif "voice rubric critic" in system:
+            payload = {"score": 0.9, "feedback": []}
+        else:
+            payload = {"passed": True, "cited_claim_ids": ["clm-1"], "ungrounded_claims": []}
+        return {
+            "choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 25, "total_tokens": 75},
+            "cost_usd": 0.001,
+        }
+
+    monkeypatch.setattr(
+        "meijin.cli.LLMClient",
+        lambda **kwargs: LLMClient(completion_fn=fake_completion, **kwargs),
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "compile",
+            str(source_path),
+            "--format",
+            "short_post",
+            "--contract",
+            str(contract_path),
+            "--db-path",
+            str(db_path),
+            "--drafts-dir",
+            str(drafts_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.stdout
+    assert "(passed)" in result.stdout
+
+    db = Database(db_path)
+    runs = db.list_draft_runs()
+    assert len(runs) == 1
+    assert (drafts_dir / f"{runs[0]['run_id']}.md").exists()
+
+    invalid = runner.invoke(
+        app,
+        ["compile", str(source_path), "--format", "invalid_fmt", "--contract", str(contract_path)],
+    )
+    assert invalid.exit_code == 2

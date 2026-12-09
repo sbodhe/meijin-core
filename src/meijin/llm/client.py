@@ -1,0 +1,185 @@
+"""Thin LiteLLM wrapper isolating all LLM calls, routing, and cost accounting."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal, TypeVar
+
+import litellm
+from pydantic import BaseModel, Field
+
+ModelTier = Literal["fast", "frontier"]
+T = TypeVar("T", bound=BaseModel)
+
+DEFAULT_FAST_MODEL = "anthropic/claude-3-5-haiku-latest"
+DEFAULT_FRONTIER_MODEL = "anthropic/claude-sonnet-4-6"
+
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*", flags=re.IGNORECASE)
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+
+
+class RunCostTracker(BaseModel):
+    """Cumulative token and USD cost accounting for a single pipeline run."""
+
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+    total_cost_usd: float = Field(default=0.0, ge=0.0)
+    call_count: int = Field(default=0, ge=0)
+
+
+def extract_json_payload(raw_text: str) -> str:
+    """Strip markdown fences, normalize Unicode quotes, and isolate the first JSON value."""
+    cleaned = raw_text.lstrip("\ufeff")
+    cleaned = _CODE_FENCE_RE.sub("", cleaned).replace("```", "").strip()
+    cleaned = cleaned.replace("\u201c", '"').replace("\u201d", '"')
+    cleaned = cleaned.replace("\u2018", "'").replace("\u2019", "'")
+
+    obj_start = cleaned.find("{")
+    arr_start = cleaned.find("[")
+    starts = [idx for idx in (obj_start, arr_start) if idx != -1]
+    if not starts:
+        return cleaned
+
+    start = min(starts)
+    open_char = cleaned[start]
+    close_char = "}" if open_char == "{" else "]"
+
+    depth = 0
+    in_string = False
+    escaped = False
+    for idx in range(start, len(cleaned)):
+        char = cleaned[idx]
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\":
+            escaped = True
+            continue
+        if char == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if char == open_char:
+            depth += 1
+        elif char == close_char:
+            depth -= 1
+            if depth == 0:
+                candidate = cleaned[start : idx + 1]
+                return _TRAILING_COMMA_RE.sub(r"\1", candidate).strip()
+
+    return _TRAILING_COMMA_RE.sub(r"\1", cleaned[start:]).strip()
+
+
+def _extract_response_text(response: Any) -> str:
+    """Extract text content from either a LiteLLM response object or a dict."""
+    choices = response["choices"] if isinstance(response, dict) else response.choices
+    first = choices[0]
+    message = first["message"] if isinstance(first, dict) else first.message
+    content = message["content"] if isinstance(message, dict) else message.content
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("LLM returned empty content.")
+    return content
+
+
+def _extract_usage(response: Any) -> tuple[int, int, int]:
+    """Return (prompt_tokens, completion_tokens, total_tokens) from a completion response."""
+    usage = (
+        response.get("usage")
+        if isinstance(response, dict)
+        else getattr(response, "usage", None)
+    )
+    if not usage:
+        return 0, 0, 0
+
+    def _get_int(field: str) -> int:
+        val = usage.get(field, 0) if isinstance(usage, dict) else getattr(usage, field, 0)
+        return int(val or 0)
+
+    prompt = _get_int("prompt_tokens")
+    completion = _get_int("completion_tokens")
+    total = _get_int("total_tokens") or (prompt + completion)
+    return prompt, completion, total
+
+
+def _extract_cost_usd(response: Any) -> float:
+    """Compute USD cost using LiteLLM pricing metadata, falling back safely to 0.0."""
+    if isinstance(response, dict) and "cost_usd" in response:
+        return float(response["cost_usd"] or 0.0)
+    try:
+        cost = litellm.completion_cost(completion_response=response)
+        return float(cost or 0.0)
+    except Exception:
+        return 0.0
+
+
+CompletionFn = Callable[..., Awaitable[Any]]
+
+
+class LLMClient:
+    """Isolated async LLM client with per-node model routing and cost tracking."""
+
+    def __init__(
+        self,
+        *,
+        fast_model: str | None = None,
+        frontier_model: str | None = None,
+        temperature: float = 0.2,
+        completion_fn: CompletionFn | None = None,
+    ) -> None:
+        self.fast_model = fast_model or os.getenv("MEIJIN_FAST_MODEL", DEFAULT_FAST_MODEL)
+        self.frontier_model = frontier_model or os.getenv(
+            "MEIJIN_FRONTIER_MODEL", DEFAULT_FRONTIER_MODEL
+        )
+        self.temperature = temperature
+        self._completion_fn: CompletionFn = completion_fn or litellm.acompletion
+        self.cost_tracker = RunCostTracker()
+
+    def model_for_tier(self, tier: ModelTier) -> str:
+        """Resolve the configured model name for a routing tier."""
+        return self.fast_model if tier == "fast" else self.frontier_model
+
+    async def complete_structured(
+        self,
+        *,
+        tier: ModelTier,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[T],
+        max_tokens: int = 2000,
+    ) -> T:
+        """Invoke LiteLLM and validate the structured JSON response against a Pydantic model."""
+        model = self.model_for_tier(tier)
+        schema_json = json.dumps(response_model.model_json_schema(), indent=2)
+        structured_system = (
+            f"{system_prompt}\n\n"
+            "Return ONLY a single valid JSON object matching this JSON Schema "
+            "(no markdown fences, no commentary):\n"
+            f"{schema_json}"
+        )
+
+        response = await self._completion_fn(
+            model=model,
+            messages=[
+                {"role": "system", "content": structured_system},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=self.temperature,
+            max_tokens=max_tokens,
+        )
+
+        prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
+        cost_usd = _extract_cost_usd(response)
+        self.cost_tracker.prompt_tokens += prompt_tokens
+        self.cost_tracker.completion_tokens += completion_tokens
+        self.cost_tracker.total_tokens += total_tokens
+        self.cost_tracker.total_cost_usd = round(self.cost_tracker.total_cost_usd + cost_usd, 8)
+        self.cost_tracker.call_count += 1
+
+        raw_text = _extract_response_text(response)
+        json_text = extract_json_payload(raw_text)
+        return response_model.model_validate_json(json_text)

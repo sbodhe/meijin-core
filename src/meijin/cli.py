@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, cast
 
 import typer
 
+from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR, TargetFormat, run_compile_graph
+from meijin.ingest.parser import parse_source_file
 from meijin.linters.voice_linter import (
     DEFAULT_CONTRACT_PATH,
     lint_file,
     load_voice_contract,
     write_default_voice_contract,
 )
+from meijin.llm.client import LLMClient
 from meijin.storage.db import DEFAULT_DB_PATH, Database
+
+_VALID_FORMATS = ("short_post", "long_post", "carousel", "thread")
 
 app = typer.Typer(
     name="meijin",
@@ -82,6 +88,77 @@ def lint(
             f"{violation.matched_text!r}: {violation.message}"
         )
     raise typer.Exit(code=1)
+
+
+@app.command(name="compile")
+def compile_draft(
+    source_file: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=True, dir_okay=False, readable=True),
+    ],
+    format_: Annotated[
+        str,
+        typer.Option(
+            "--format",
+            help="Target format: short_post | long_post | carousel | thread.",
+        ),
+    ] = "short_post",
+    contract: Annotated[
+        Path,
+        typer.Option(
+            "--contract",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            readable=True,
+            help="Path to voice_contract.yaml.",
+        ),
+    ] = DEFAULT_CONTRACT_PATH,
+    db_path: Annotated[
+        Path,
+        typer.Option("--db-path", help="Path to local SQLite store."),
+    ] = DEFAULT_DB_PATH,
+    drafts_dir: Annotated[
+        Path,
+        typer.Option("--drafts-dir", help="Directory for Markdown review artifacts."),
+    ] = DEFAULT_DRAFTS_DIR,
+    fast_model: Annotated[
+        str | None,
+        typer.Option("--fast-model", help="Override fast LiteLLM model."),
+    ] = None,
+    frontier_model: Annotated[
+        str | None,
+        typer.Option("--frontier-model", help="Override frontier LiteLLM model."),
+    ] = None,
+) -> None:
+    """Run Graph A grounded compilation pipeline and checkpoint to SQLite."""
+    if format_ not in _VALID_FORMATS:
+        valid_str = ", ".join(_VALID_FORMATS)
+        typer.echo(f"Error: Invalid --format '{format_}'. Choose from: {valid_str}", err=True)
+        raise typer.Exit(code=2)
+
+    target_format = cast(Literal["short_post", "long_post", "carousel", "thread"], format_)
+    parsed = parse_source_file(source_file)
+    voice_contract = load_voice_contract(contract)
+    db = Database(db_path)
+    db.migrate()
+    llm_client = LLMClient(fast_model=fast_model, frontier_model=frontier_model)
+
+    result = asyncio.run(
+        run_compile_graph(
+            source=parsed,
+            contract=voice_contract,
+            target_format=cast(TargetFormat, target_format),
+            db=db,
+            llm_client=llm_client,
+            drafts_dir=drafts_dir,
+        )
+    )
+    typer.echo(
+        f"Compiled {result.run_id} ({result.status}) -> {result.artifact_path} | "
+        f"critic={result.critic_score} retries={result.retry_count} "
+        f"cost=${result.token_cost_usd:.6f}"
+    )
 
 
 if __name__ == "__main__":
