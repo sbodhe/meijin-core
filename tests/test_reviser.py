@@ -103,3 +103,54 @@ def test_revise_applies_inline_comments_normalizes_breaks_and_lints() -> None:
     assert len(result.applied_changes) == 1
     assert result.lint_violations == []
     assert result.token_cost_usd == 0.0015
+
+
+def test_revise_falls_back_automatically_on_503_unavailable() -> None:
+    attempted_models: list[str] = []
+
+    async def flaky_completion(**kwargs: Any) -> dict[str, Any]:
+        model = str(kwargs["model"])
+        attempted_models.append(model)
+        if model == "mock/frontier":
+            raise RuntimeError("503 UNAVAILABLE: This model is currently experiencing high demand.")
+        payload = {
+            "revised_markdown": (
+                "# Fallback Worked\n\n"
+                "Teams doubled quarterly product launches, yet annual customer retention "
+                "barely budged.\n"
+            ),
+            "applied_changes": ["Applied comment via fallback model."],
+        }
+        return {
+            "choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 40, "total_tokens": 140},
+            "cost_usd": 0.0004,
+        }
+
+    client = LLMClient(
+        frontier_model="mock/frontier",
+        fast_model="mock/fast",
+        completion_fn=flaky_completion,
+    )
+    contract = default_voice_contract()
+
+    result = asyncio.run(
+        revise_draft_with_comments(
+            draft_text="# Fallback Test\n\nOriginal sentence.\n",
+            comments=[
+                InlineComment(
+                    id="c-fb",
+                    selected_text="Original sentence.",
+                    comment="Rewrite to mention quarterly launches and retention.",
+                    line_number=3,
+                )
+            ],
+            contract=contract,
+            llm_client=client,
+        )
+    )
+
+    assert attempted_models == ["mock/frontier", "mock/fast"]
+    assert client.last_model_used == "mock/fast"
+    assert "Fallback Worked" in result.revised_text
+    assert result.lint_violations == []

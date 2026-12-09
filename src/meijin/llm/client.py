@@ -26,6 +26,29 @@ DEFAULT_FRONTIER_MODEL = "anthropic/claude-sonnet-4-6"
 DEFAULT_EMBEDDING_MODEL = "openai/text-embedding-3-small"
 DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image"
 DEFAULT_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
+GEMINI_DEFAULT_FALLBACKS = (
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite",
+    "gemini/gemini-2.5-flash",
+)
+
+
+def _is_transient_provider_error(exc: Exception) -> bool:
+    """Return True for transient availability / rate-limit errors worth failing over."""
+    transient_types = (
+        litellm.ServiceUnavailableError,
+        litellm.RateLimitError,
+        litellm.InternalServerError,
+        litellm.Timeout,
+        litellm.APIConnectionError,
+    )
+    if isinstance(exc, transient_types):
+        return True
+    msg = str(exc).lower()
+    return any(
+        marker in msg
+        for marker in ("503", "429", "unavailable", "resource_exhausted", "high demand")
+    )
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*", flags=re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
@@ -152,6 +175,7 @@ class LLMClient:
         embedding_model: str | None = None,
         image_model: str | None = None,
         transcribe_model: str | None = None,
+        fallback_models: list[str] | None = None,
         temperature: float = 0.2,
         completion_fn: CompletionFn | None = None,
         embedding_fn: EmbeddingFn | None = None,
@@ -170,16 +194,37 @@ class LLMClient:
         self.transcribe_model = transcribe_model or os.getenv(
             "MEIJIN_TRANSCRIBE_MODEL", DEFAULT_TRANSCRIBE_MODEL
         )
+        if fallback_models is not None:
+            self.fallback_models = [m.strip() for m in fallback_models if m.strip()]
+        else:
+            raw_fb = os.getenv("MEIJIN_FALLBACK_MODELS", "")
+            self.fallback_models = [m.strip() for m in raw_fb.split(",") if m.strip()]
         self.temperature = temperature
         self._completion_fn: CompletionFn = completion_fn or litellm.acompletion
         self._embedding_fn: EmbeddingFn = embedding_fn or litellm.aembedding
         self._image_fn: ImageFn | None = image_fn
         self._transcribe_fn: TranscribeFn | None = transcribe_fn
         self.cost_tracker = RunCostTracker()
+        self.last_model_used: str | None = None
 
     def model_for_tier(self, tier: ModelTier) -> str:
         """Resolve the configured model name for a routing tier."""
         return self.fast_model if tier == "fast" else self.frontier_model
+
+    def _candidate_models(self, tier: ModelTier) -> list[str]:
+        """Build deduplicated primary + fallback model chain for transient error failover."""
+        primary = self.model_for_tier(tier)
+        chain: list[str] = [primary]
+        if tier == "frontier" and self.fast_model not in chain:
+            chain.append(self.fast_model)
+        for fb in self.fallback_models:
+            if fb not in chain:
+                chain.append(fb)
+        if not self.fallback_models and primary.startswith("gemini/"):
+            for fb in GEMINI_DEFAULT_FALLBACKS:
+                if fb not in chain:
+                    chain.append(fb)
+        return chain
 
     async def complete_structured(
         self,
@@ -191,7 +236,7 @@ class LLMClient:
         max_tokens: int = 8192,
     ) -> T:
         """Invoke LiteLLM and validate the structured JSON response against a Pydantic model."""
-        model = self.model_for_tier(tier)
+        candidates = self._candidate_models(tier)
         schema_json = json.dumps(response_model.model_json_schema(), indent=2)
         structured_system = (
             f"{system_prompt}\n\n"
@@ -200,20 +245,35 @@ class LLMClient:
             f"{schema_json}"
         )
 
-        call_kwargs: dict[str, Any] = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": structured_system},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": self.temperature,
-            "max_tokens": max_tokens,
-        }
-        if self._completion_fn is litellm.acompletion:
-            call_kwargs["response_format"] = response_model
-            call_kwargs["num_retries"] = 3
+        response: Any = None
+        last_exc: Exception | None = None
+        for idx, model in enumerate(candidates):
+            call_kwargs: dict[str, Any] = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": structured_system},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": self.temperature,
+                "max_tokens": max_tokens,
+            }
+            if self._completion_fn is litellm.acompletion:
+                call_kwargs["response_format"] = response_model
+                call_kwargs["num_retries"] = 2
 
-        response = await self._completion_fn(**call_kwargs)
+            try:
+                response = await self._completion_fn(**call_kwargs)
+                self.last_model_used = model
+                break
+            except Exception as exc:
+                last_exc = exc
+                has_next = idx + 1 < len(candidates)
+                if has_next and _is_transient_provider_error(exc):
+                    continue
+                raise
+
+        if response is None and last_exc is not None:
+            raise last_exc
 
         prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
         cost_usd = _extract_cost_usd(response)
