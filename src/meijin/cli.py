@@ -9,6 +9,7 @@ from typing import Annotated, Literal, cast
 import typer
 
 from evals.run_evals import EvalMode, run_eval_suite
+from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
 from meijin.graphs.attribution_graph import format_lift_table, run_attribution_graph
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR, TargetFormat, run_compile_graph
 from meijin.graphs.stance_graph import run_stance_graph
@@ -20,6 +21,7 @@ from meijin.linters.voice_linter import (
     write_default_voice_contract,
 )
 from meijin.llm.client import LLMClient
+from meijin.media.image_gen import DEFAULT_REFS_DIR, generate_article_image
 from meijin.storage.db import DEFAULT_DB_PATH, Database
 
 _VALID_FORMATS = ("short_post", "long_post", "carousel", "thread")
@@ -257,6 +259,128 @@ def run_eval(
         )
     )
     typer.echo(table)
+
+
+@app.command()
+def polish(
+    draft_file: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=True, dir_okay=False, readable=True),
+    ],
+    contract: Annotated[
+        Path,
+        typer.Option(
+            "--contract",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            readable=True,
+            help="Path to voice_contract.yaml.",
+        ),
+    ] = DEFAULT_CONTRACT_PATH,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Output path (defaults to <stem>_polished.md)."),
+    ] = None,
+    use_llm: Annotated[
+        bool,
+        typer.Option("--llm/--deterministic", help="Use LLM polish pass or pure deterministic."),
+    ] = False,
+    fast_model: Annotated[
+        str | None,
+        typer.Option("--fast-model", help="Override fast model when using --llm."),
+    ] = None,
+) -> None:
+    """Format a draft into a publication-ready article with breaks, headlines, and italics."""
+    voice_contract = load_voice_contract(contract)
+    raw_bytes = draft_file.read_bytes()
+    try:
+        raw_text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raw_text = raw_bytes.decode("cp1252")
+
+    if use_llm:
+        llm_client = LLMClient(fast_model=fast_model)
+        result = asyncio.run(polish_article_llm(raw_text, voice_contract, llm_client))
+    else:
+        result = polish_article_deterministic(raw_text, voice_contract)
+
+    target = output or draft_file.with_name(f"{draft_file.stem}_polished{draft_file.suffix}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(result.polished_text, encoding="utf-8")
+
+    typer.echo(
+        f"Polished ({result.mode}) -> {target} | breaks={result.section_breaks} "
+        f"highlights={len(result.italicized_highlights)} "
+        f"violations={len(result.lint_violations)}"
+    )
+    if result.lint_violations:
+        for violation in result.lint_violations:
+            typer.echo(
+                f"  line {violation.line_number} [{violation.rule_id}] "
+                f"{violation.matched_text!r}: {violation.message}"
+            )
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def image(
+    draft_file: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=True, dir_okay=False, readable=True),
+    ],
+    refs: Annotated[
+        Path,
+        typer.Option("--refs", help="Directory or file with reference style images."),
+    ] = DEFAULT_REFS_DIR,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Output image path (defaults to .meijin/images/)."),
+    ] = None,
+    eyebrow: Annotated[
+        str,
+        typer.Option("--eyebrow", help="Small uppercase label above the headline."),
+    ] = "AI FROM THE TRENCHES",
+    series: Annotated[
+        str,
+        typer.Option("--series", help="Optional series subtitle (e.g. 'THE 42 PROBLEM / PART 4')."),
+    ] = "",
+    metaphor: Annotated[
+        str,
+        typer.Option("--metaphor", help="Optional visual metaphor direction for the illustration."),
+    ] = "",
+    aspect_ratio: Annotated[
+        str,
+        typer.Option("--aspect-ratio", help="Image aspect ratio (e.g. 3:2, 16:9, 1:1)."),
+    ] = "3:2",
+    image_model: Annotated[
+        str | None,
+        typer.Option("--image-model", help="Override Gemini image generation model."),
+    ] = None,
+    max_refs: Annotated[
+        int,
+        typer.Option("--max-refs", help="Maximum number of reference images to attach."),
+    ] = 3,
+) -> None:
+    """Generate a style-matched editorial cover image from reference images."""
+    llm_client = LLMClient(image_model=image_model)
+    result = asyncio.run(
+        generate_article_image(
+            draft_path=draft_file,
+            llm_client=llm_client,
+            refs_dir=refs,
+            output_path=output,
+            eyebrow=eyebrow,
+            series_label=series,
+            metaphor_notes=metaphor,
+            aspect_ratio=aspect_ratio,
+            max_refs=max_refs,
+        )
+    )
+    typer.echo(
+        f"Generated cover ({result.model}) -> {result.output_path} | "
+        f"{result.bytes_written // 1024} KB | refs={len(result.reference_files)}"
+    )
 
 
 if __name__ == "__main__":

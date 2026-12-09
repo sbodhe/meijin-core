@@ -219,3 +219,69 @@ def test_cli_publish_and_sync_metrics(
     assert sync_res.exit_code == 0, sync_res.stdout
     assert "Lift by Hook Pattern" in sync_res.stdout
     assert "metric_lead" in sync_res.stdout
+
+
+def test_cli_polish_and_image_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract_path = tmp_path / "voice_contract.yaml"
+    runner.invoke(
+        app,
+        ["init", "--db-path", str(tmp_path / "store.db"), "--contract", str(contract_path)],
+    )
+    draft_path = tmp_path / "article.md"
+    draft_path.write_text(
+        "# When Output Is Cheap\n\n"
+        "Teams doubled quarterly launches after adopting AI tools across product teams.\n\n"
+        "When output becomes cheap, our old proxies for impact stop working.\n\n"
+        "## What Counts Next\n\n"
+        "Impact starts where generation ends and real customer workflows improve.\n",
+        encoding="utf-8",
+    )
+    polished_out = tmp_path / "article_polished.md"
+    pol_res = runner.invoke(
+        app,
+        [
+            "polish",
+            str(draft_path),
+            "--contract",
+            str(contract_path),
+            "--output",
+            str(polished_out),
+            "--deterministic",
+        ],
+    )
+    assert pol_res.exit_code == 0, pol_res.stdout
+    assert polished_out.exists()
+    assert "violations=0" in pol_res.stdout
+
+    refs_dir = tmp_path / "refs"
+    refs_dir.mkdir()
+    (refs_dir / "part3-cover.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24)
+    img_out = tmp_path / "cover.png"
+
+    async def fake_image_fn(**kwargs: Any) -> tuple[bytes, str]:
+        return b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "image/png"
+
+    monkeypatch.setattr(
+        "meijin.cli.LLMClient",
+        lambda **kwargs: LLMClient(image_fn=fake_image_fn, **kwargs),
+    )
+
+    img_res = runner.invoke(
+        app,
+        [
+            "image",
+            str(draft_path),
+            "--refs",
+            str(refs_dir),
+            "--output",
+            str(img_out),
+            "--series",
+            "THE 42 PROBLEM / PART 4",
+        ],
+    )
+    assert img_res.exit_code == 0, img_res.stdout
+    assert img_out.exists()
+    assert "refs=1" in img_res.stdout

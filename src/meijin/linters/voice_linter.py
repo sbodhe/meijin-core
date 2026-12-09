@@ -131,12 +131,19 @@ def load_voice_contract(path: Path | str = DEFAULT_CONTRACT_PATH) -> VoiceContra
 
 
 def _extract_sentences(text: str) -> list[str]:
-    """Split prose text into non-empty sentences, excluding fenced code blocks."""
+    """Split prose text into non-empty sentences, excluding code blocks, headings, and breaks."""
     cleaned = _CODE_FENCE_RE.sub("", text)
     paragraphs = re.split(r"\r?\n\s*\r?\n", cleaned)
     sentences: list[str] = []
     for paragraph in paragraphs:
-        joined = " ".join(line.strip() for line in paragraph.splitlines() if line.strip())
+        prose_lines = [
+            line.strip()
+            for line in paragraph.splitlines()
+            if line.strip()
+            and not re.match(r"^#{1,6}\s+", line.strip())
+            and not re.match(r"^(?:[-*_]\s*){3,}$", line.strip())
+        ]
+        joined = " ".join(prose_lines)
         if not joined:
             continue
         for chunk in _SENTENCE_SPLIT_RE.split(joined):

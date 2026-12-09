@@ -17,6 +17,8 @@
 - `meijin publish <run_id>` -> Marks draft published and runs Graph B (stance extraction + conflict resolution).
 - `meijin sync-metrics <metrics.csv>` -> Runs Graph C (ingests CSV, computes `signal_score`, prints rolling lift table).
 - `meijin eval --dataset evals/datasets/` -> Runs automated eval harness and outputs Markdown benchmark table.
+- `meijin polish <draft_file> --contract voice_contract.yaml` -> Formats a draft into publication-ready Substack/editorial Markdown (section breaks `***`, conversational subheads, italicized key highlights) and validates against `VoiceContract` (v0.2).
+- `meijin image <draft_file> --refs .meijin/sources/substack/images` -> Generates a style-matched editorial cover image from reference images via isolated Gemini image model in `src/meijin/llm/client.py` (v0.2).
 
 ### MCP Server (`src/meijin/mcp_server.py`, built with FastMCP)
 - `query_stances(topic: str, limit: int = 5) -> list[dict]`
@@ -107,7 +109,14 @@
 
 ---
 
-## 4. Explicit Non-Goals for v0.1
-- No web frontend, Next.js UI, or visual carousel/image renderer.
-- No live LinkedIn/Substack OAuth scraping (CSV import only).
+## 4. v0.2 Editorial & Media CLI Utilities
+- `src/meijin/editor/formatter.py` (`meijin polish`): Deterministic Markdown editorial formatter (section breaks `***`, sentence-case conversational subheads, italicized key thesis highlights and series footers) plus optional LLM-assisted polish strictly gated by `voice_linter.py`.
+- `src/meijin/media/image_gen.py` (`meijin image`): Deterministic reference-image loader and editorial cover prompt builder backed by `LLMClient.generate_image(...)` in `src/meijin/llm/client.py` (supports Gemini multimodal image models with reference images).
+- Unit tests in `tests/test_editor.py` and `tests/test_image_gen.py` (zero network/LLM calls).
+
+---
+
+## 5. Explicit Non-Goals
+- No web frontend, Next.js UI, or browser-based carousel renderer.
+- No live LinkedIn/Substack OAuth scraping (RSS/CSV import only).
 - No automated DM/outreach sending.

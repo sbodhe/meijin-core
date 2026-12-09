@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, TypeVar
 
+import httpx
 import litellm
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -20,6 +22,7 @@ T = TypeVar("T", bound=BaseModel)
 DEFAULT_FAST_MODEL = "anthropic/claude-3-5-haiku-latest"
 DEFAULT_FRONTIER_MODEL = "anthropic/claude-sonnet-4-6"
 DEFAULT_EMBEDDING_MODEL = "openai/text-embedding-3-small"
+DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image"
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*", flags=re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
@@ -123,6 +126,7 @@ def _extract_cost_usd(response: Any) -> float:
 
 CompletionFn = Callable[..., Awaitable[Any]]
 EmbeddingFn = Callable[..., Awaitable[Any]]
+ImageFn = Callable[..., Awaitable[tuple[bytes, str]]]
 
 
 def _extract_embedding_vector(response: Any) -> list[float]:
@@ -142,9 +146,11 @@ class LLMClient:
         fast_model: str | None = None,
         frontier_model: str | None = None,
         embedding_model: str | None = None,
+        image_model: str | None = None,
         temperature: float = 0.2,
         completion_fn: CompletionFn | None = None,
         embedding_fn: EmbeddingFn | None = None,
+        image_fn: ImageFn | None = None,
     ) -> None:
         load_dotenv(override=False)
         self.fast_model = fast_model or os.getenv("MEIJIN_FAST_MODEL", DEFAULT_FAST_MODEL)
@@ -154,9 +160,11 @@ class LLMClient:
         self.embedding_model = embedding_model or os.getenv(
             "MEIJIN_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL
         )
+        self.image_model = image_model or os.getenv("MEIJIN_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
         self.temperature = temperature
         self._completion_fn: CompletionFn = completion_fn or litellm.acompletion
         self._embedding_fn: EmbeddingFn = embedding_fn or litellm.aembedding
+        self._image_fn: ImageFn | None = image_fn
         self.cost_tracker = RunCostTracker()
 
     def model_for_tier(self, tier: ModelTier) -> str:
@@ -224,3 +232,66 @@ class LLMClient:
         self.cost_tracker.total_cost_usd = round(self.cost_tracker.total_cost_usd + cost_usd, 8)
         self.cost_tracker.call_count += 1
         return _extract_embedding_vector(response)
+
+    async def generate_image(
+        self,
+        *,
+        prompt: str,
+        reference_images: list[tuple[str, str]] | None = None,
+        aspect_ratio: str = "3:2",
+        model: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Generate an editorial image using Gemini multimodal image API (isolated in LLMClient)."""
+        active_model = (model or self.image_model).removeprefix("gemini/").removeprefix("models/")
+
+        if self._image_fn is not None:
+            image_bytes, mime = await self._image_fn(
+                prompt=prompt,
+                reference_images=reference_images or [],
+                aspect_ratio=aspect_ratio,
+                model=active_model,
+            )
+            self.cost_tracker.call_count += 1
+            return image_bytes, mime
+
+        api_key = os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            raise ValueError(
+                "GEMINI_API_KEY must be set in environment or .env to generate images."
+            )
+
+        parts: list[dict[str, Any]] = []
+        for mime_type, data_b64 in reference_images or []:
+            parts.append({"inlineData": {"mimeType": mime_type, "data": data_b64}})
+        parts.append({"text": prompt})
+
+        payload: dict[str, Any] = {
+            "contents": [{"parts": parts}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE", "TEXT"],
+                "imageConfig": {"aspectRatio": aspect_ratio},
+            },
+        }
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{active_model}:generateContent?key={api_key}"
+        )
+
+        async with httpx.AsyncClient(timeout=120.0) as http:
+            resp = await http.post(url, json=payload)
+            if resp.status_code >= 400:
+                raise RuntimeError(
+                    f"Gemini image API error {resp.status_code}: {resp.text[:400]}"
+                )
+            data = resp.json()
+
+        self.cost_tracker.call_count += 1
+        for candidate in data.get("candidates", []):
+            content = candidate.get("content", {})
+            for part in content.get("parts", []):
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline and inline.get("data"):
+                    mime = str(inline.get("mimeType") or inline.get("mime_type") or "image/png")
+                    return base64.b64decode(inline["data"]), mime
+
+        raise RuntimeError("Gemini image API returned no image payload in response.")
