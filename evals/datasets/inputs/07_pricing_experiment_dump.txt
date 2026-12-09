@@ -1,0 +1,6 @@
+Slack dump: activation funnel review (Week 12)
+
+- Free tier cap is 3 generations total.
+- 68% of users who tried generation #1 without uploading a real source document churned after 1 session.
+- Users who pasted an actual memo or PDF (>800 words) returned at 3.4x higher week-2 retention.
+- Revision mode note: users explicitly complained when regenerating overwrote version 1 because they preferred v1 over v3. Storing immutable run checkpoints in SQLite solves lossy regeneration cleanly.

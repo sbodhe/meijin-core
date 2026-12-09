@@ -1,0 +1,7 @@
+Customer Call Notes - 6 PMs / Technical Founders (March 2026)
+
+- 5 of 6 said they already write 2-4 high-signal docs per week (PRDs, RFCs, tool evals) in Notion or Markdown.
+- Zero of 6 published more than 1 LinkedIn post in the past 30 days.
+- Main objection wasn't "AI can't write", it was: "Every AI tool flattens my tone into generic em-dash soup and invents numbers I never approved."
+- Quote from Series B Head of AI: "If I spend 25 minutes fact-checking an AI draft, I might as well write it myself."
+- Willingness to use a CLI/MCP workflow: 4 of 6 already keep daily notes in VS Code / Obsidian.

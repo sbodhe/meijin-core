@@ -1,0 +1,6 @@
+Growth Analytics Scratchpad - Q1 LinkedIn Posts (N = 38 posts)
+
+Impressions are noisy: one generic hot take got 18,400 impressions, 4 saves, 1 comment, 6 profile visits -> signal_score 0.0011.
+A dense SQLite architecture breakdown got 2,100 impressions, 52 saves, 14 substantive comments, 39 profile visits -> signal_score 0.1062 (nearly 100x higher signal density).
+Formula we settled on: signal_score = (saves * 3 + substantive_comments * 2 + profile_visits) / max(impressions, 1).
+CSV import beats brittle OAuth scraping because LinkedIn DOM/API changes broke scrapers 3 times in 6 months.

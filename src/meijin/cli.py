@@ -8,6 +8,7 @@ from typing import Annotated, Literal, cast
 
 import typer
 
+from evals.run_evals import EvalMode, run_eval_suite
 from meijin.graphs.attribution_graph import format_lift_table, run_attribution_graph
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR, TargetFormat, run_compile_graph
 from meijin.graphs.stance_graph import run_stance_graph
@@ -212,6 +213,50 @@ def sync_metrics(
     db.migrate()
     report = run_attribution_graph(metrics_csv, db)
     typer.echo(format_lift_table(report))
+
+
+@app.command(name="eval")
+def run_eval(
+    dataset: Annotated[
+        Path,
+        typer.Option("--dataset", exists=True, file_okay=False, dir_okay=True),
+    ] = Path("evals/datasets"),
+    format_: Annotated[
+        str,
+        typer.Option("--format", help="Target format for Graph A eval runs."),
+    ] = "short_post",
+    mode: Annotated[
+        str,
+        typer.Option("--mode", help="Evaluation mode: mock (offline) or live (LiteLLM API)."),
+    ] = "mock",
+    fast_model: Annotated[
+        str | None,
+        typer.Option("--fast-model", help="Override fast LiteLLM model for live eval."),
+    ] = None,
+    frontier_model: Annotated[
+        str | None,
+        typer.Option("--frontier-model", help="Override frontier LiteLLM model for live eval."),
+    ] = None,
+) -> None:
+    """Run automated eval harness over evals/datasets/ and print Markdown benchmark table."""
+    if format_ not in _VALID_FORMATS:
+        valid_str = ", ".join(_VALID_FORMATS)
+        typer.echo(f"Error: Invalid --format '{format_}'. Choose from: {valid_str}", err=True)
+        raise typer.Exit(code=2)
+    if mode not in ("mock", "live"):
+        typer.echo("Error: Invalid --mode. Choose 'mock' or 'live'.", err=True)
+        raise typer.Exit(code=2)
+
+    _, table = asyncio.run(
+        run_eval_suite(
+            dataset_dir=dataset,
+            target_format=cast(TargetFormat, format_),
+            mode=cast(EvalMode, mode),
+            fast_model=fast_model,
+            frontier_model=frontier_model,
+        )
+    )
+    typer.echo(table)
 
 
 if __name__ == "__main__":

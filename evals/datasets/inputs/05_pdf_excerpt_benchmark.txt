@@ -1,0 +1,10 @@
+[Page 1]
+Internal Benchmark Report: Deterministic Pre-Linting vs Prompt-Only Voice Control
+Sample size: 120 generated drafts across 3 model families (Jan-Mar 2026).
+
+Prompt-only voice rules ("do not use em dashes, avoid buzzwords") failed on 64% of first-pass drafts.
+Most frequent leaks: em dashes (48% of drafts), "leverage/robust/seamlessly" (31%), contrastive setups like "It's not X, it's Y" (27%).
+
+[Page 2]
+Adding a deterministic regex + word-boundary linter that feeds exact line numbers and matched text back into retry prompts raised final pass rate from 36% to 94% within 1.4 average retries.
+Average runtime of the Python linter across 120 drafts: 0.6 milliseconds per draft.

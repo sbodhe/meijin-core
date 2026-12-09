@@ -1,0 +1,40 @@
+version: "0.1"
+avg_sentence_words:
+  - 10.0
+  - 22.0
+max_paragraph_lines: 3
+banned_patterns:
+  - id: no_em_dash
+    pattern: "(?:\\u2014|--)"
+    message: "Em dashes are banned; use a period or comma instead."
+  - id: no_contrastive_pivot
+    pattern: "\\b(?:it['’]s not|it is not|it isn['’]t|this isn['’]t|that['’]s not)\\b[^.!?\\n]{1,70}[,;]\\s*(?:it['’]s|it is|this is|that['’]s)\\b|\\bnot (?:just|merely|only)\\b[^.!?\\n]{1,60},\\s*but\\b"
+    message: "Avoid contrastive pivot constructions that delay the point."
+  - id: no_filler_opener
+    pattern: "^\\s*(?:in today['’]s\\b|let['’]s dive in\\b|here['’]s the thing\\b|let['’]s unpack\\b|in the ever-evolving\\b)"
+    message: "Avoid filler openers and hollow throat-clearing."
+  - id: no_ai_signposting
+    pattern: "\\b(?:in conclusion|to summarize|in summary|as an ai)\\b"
+    message: "Avoid AI signposting and assistant meta-commentary."
+banned_phrases:
+  - leverage
+  - utilize
+  - harness
+  - facilitate
+  - landscape
+  - ecosystem
+  - synergy
+  - underpinnings
+  - robust
+  - comprehensive
+  - innovative
+  - dynamic
+  - effectively
+  - efficiently
+  - seamlessly
+structural_rules:
+  - "Lead with concrete measurements, system trade-offs, or failure modes."
+  - "Write in first person as a systems engineer, never as an assistant."
+  - "Preserve exact numbers and terminology from source claims without synonym cycling."
+  - "Keep paragraphs under three lines with zero filler transitions."
+rubric_threshold: 0.85

@@ -1,0 +1,8 @@
+POSTMORTEM NOTES - RAG Eval Regression (Apr 12)
+rough dump from slack + notebook:
+
+We changed chunk size from 512 tokens to 1200 tokens hoping for "more context".
+Result: retrieval precision@5 dropped from 84% to 61% on internal architecture docs.
+Why? Long chunks mixed two unrelated sections (auth middleware + retry backoff) so cosine scores flattened out.
+When we added exact substring verification on quoted passages, 19% of LLM "citations" turned out to be paraphrased fabrications.
+Fix: keep chunk size <= 450 tokens, require exact_quote + char_offset, reject any claim that fails str.find() in Python.
