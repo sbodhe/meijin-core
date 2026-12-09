@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS ideas (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS feeds (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS stances_fts USING fts5(
     id UNINDEXED,
     topic_cluster,
@@ -532,3 +539,33 @@ class Database:
         item = dict(row)
         item["tags"] = json.loads(item.pop("tags_json", "[]") or "[]")
         return item
+
+    # ------------------------------------------------------------------
+    # Inspiration RSS Feeds CRUD (v0.3 Phase 2)
+    # ------------------------------------------------------------------
+    def add_feed(self, *, feed_id: str, title: str, url: str) -> dict[str, Any]:
+        """Insert or update an RSS/Atom subscription."""
+        now = _utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO feeds (id, title, url, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(url) DO UPDATE SET title = excluded.title
+                """,
+                (feed_id, title, url, now),
+            )
+            row = conn.execute("SELECT * FROM feeds WHERE url = ?", (url,)).fetchone()
+            return dict(row)
+
+    def list_feeds(self) -> list[dict[str, Any]]:
+        """List subscribed RSS/Atom feeds."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM feeds ORDER BY created_at DESC").fetchall()
+            return [dict(row) for row in rows]
+
+    def delete_feed(self, feed_id: str) -> bool:
+        """Delete a subscribed feed by id."""
+        with self.connect() as conn:
+            cursor = conn.execute("DELETE FROM feeds WHERE id = ?", (feed_id,))
+            return cursor.rowcount > 0

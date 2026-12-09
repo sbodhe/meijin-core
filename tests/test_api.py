@@ -24,6 +24,15 @@ def _make_test_app(tmp_path: Path) -> TestClient:
     refs_dir.mkdir()
     (refs_dir / "sample-cover.png").write_bytes(PNG_BYTES)
 
+    async def fake_feed_fetch(url: str) -> bytes:
+        _ = url
+        return (
+            b'<?xml version="1.0"?><rss version="2.0"><channel><title>Sample Feed</title>'
+            b"<item><title>SQLite Vector Benchmarks</title><link>https://example.com/1</link>"
+            b"<description>Local SQLite vector search dropped latency.</description></item>"
+            b"</channel></rss>"
+        )
+
     app = create_app(
         db_path=tmp_path / "store.db",
         contract_path=tmp_path / "voice_contract.yaml",
@@ -35,6 +44,7 @@ def _make_test_app(tmp_path: Path) -> TestClient:
             transcribe_fn=fake_transcribe,
             image_fn=fake_image,
         ),
+        feed_fetch_fn=fake_feed_fetch,
     )
     return TestClient(app)
 
@@ -135,3 +145,30 @@ def test_studio_api_ideas_voice_transcribe_drafts_and_images(tmp_path: Path) -> 
     # Stances & telemetry endpoints respond cleanly
     assert client.get("/api/stances").status_code == 200
     assert client.get("/api/telemetry").status_code == 200
+
+    # Feeds & Inspiration Harvester endpoints
+    added_feed = client.post(
+        "/api/feeds",
+        json={"title": "Sample Feed", "url": "https://example.com/feed"},
+    )
+    assert added_feed.status_code == 200
+    feed_id = added_feed.json()["id"]
+    assert len(client.get("/api/feeds").json()) == 1
+
+    fetched_articles = client.get("/api/feeds/articles")
+    assert fetched_articles.status_code == 200
+    assert len(fetched_articles.json()["articles"]) == 1
+
+    harvested = client.post(
+        "/api/feeds/harvest",
+        json={
+            "title": "SQLite Vector Benchmarks",
+            "quote": "Local SQLite vector search dropped latency.",
+            "source_url": "https://example.com/1",
+            "angle_note": "Matches our migration findings.",
+        },
+    )
+    assert harvested.status_code == 200
+    assert harvested.json()["source_kind"] == "harvest"
+    assert harvested.json()["status"] == "spark"
+    assert client.delete(f"/api/feeds/{feed_id}").status_code == 200

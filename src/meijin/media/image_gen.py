@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import re
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,12 @@ from pydantic import BaseModel, Field
 from meijin.llm.client import LLMClient
 
 DEFAULT_REFS_DIR = Path(".meijin/sources/substack/images")
+DEFAULT_EYEBROW = "FIELD NOTES"
+
+
+def default_eyebrow() -> str:
+    """Resolve cover eyebrow label from MEIJIN_PUBLICATION_EYEBROW or generic default."""
+    return os.getenv("MEIJIN_PUBLICATION_EYEBROW", DEFAULT_EYEBROW)
 DEFAULT_IMAGES_DIR = Path(".meijin/images")
 
 PaletteName = Literal["auto", "parchment", "indigo", "terracotta", "sage", "ochre"]
@@ -214,13 +221,14 @@ def build_editorial_cover_prompt(
     *,
     title: str,
     summary: str,
-    eyebrow: str = "AI FROM THE TRENCHES",
+    eyebrow: str | None = None,
     series_label: str = "",
     metaphor_notes: str = "",
     palette: str = "indigo",
     archetype: str = "craft_box",
 ) -> str:
     """Build a style-consistent yet visually varied prompt across palettes and scene worlds."""
+    active_eyebrow = eyebrow if eyebrow is not None else default_eyebrow()
     palette_desc = COVER_PALETTES.get(palette, COVER_PALETTES["indigo"])
     archetype_desc = SCENE_ARCHETYPES.get(archetype, SCENE_ARCHETYPES["craft_box"])
 
@@ -245,7 +253,7 @@ def build_editorial_cover_prompt(
         "COLOR PALETTE & BACKGROUND:\n"
         f"- {palette_desc}\n\n"
         "TYPOGRAPHY (LEFT 40%):\n"
-        f'- Top eyebrow in small uppercase sans-serif: "{eyebrow}".\n'
+        f'- Top eyebrow in small uppercase sans-serif: "{active_eyebrow}".\n'
         f'- Main headline in large classic serif type, left-aligned: "{title}".\n'
         f"{series_block}\n"
         "SCENE WORLD & VISUAL METAPHOR (RIGHT 60%):\n"
@@ -263,7 +271,7 @@ async def generate_article_image(
     llm_client: LLMClient,
     refs_dir: Path | str = DEFAULT_REFS_DIR,
     output_path: Path | str | None = None,
-    eyebrow: str = "AI FROM THE TRENCHES",
+    eyebrow: str | None = None,
     series_label: str = "",
     metaphor_notes: str = "",
     palette: PaletteName = "auto",

@@ -76,4 +76,19 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  listFeeds: () => request('/api/feeds'),
+  addFeed: (payload) =>
+    request('/api/feeds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteFeed: (id) => request(`/api/feeds/${id}`, { method: 'DELETE' }),
+  fetchFeedArticles: () => request('/api/feeds/articles'),
+  harvestArticle: (payload) =>
+    request('/api/feeds/harvest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 };

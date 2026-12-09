@@ -173,9 +173,12 @@ async def run_eval_suite(
     mode: EvalMode = "mock",
     fast_model: str | None = None,
     frontier_model: str | None = None,
+    limit: int | None = None,
 ) -> tuple[list[ProfileEvalSummary], str]:
     """Run Graph A across all dataset inputs and voice contracts, returning summaries and table."""
     input_files, contract_files = discover_dataset(dataset_dir)
+    if limit is not None and limit > 0:
+        input_files = input_files[:limit]
     summaries: list[ProfileEvalSummary] = []
 
     with tempfile.TemporaryDirectory(prefix="meijin-eval-") as tmp_dir:

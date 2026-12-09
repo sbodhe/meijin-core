@@ -15,7 +15,7 @@ export default function CoverStudio() {
   const [data, setData] = useState({ generated: [], references: [], palettes: [], archetypes: [] });
   const [drafts, setDrafts] = useState([]);
   const [draftFile, setDraftFile] = useState('');
-  const [series, setSeries] = useState('THE 42 PROBLEM / PART 4');
+  const [series, setSeries] = useState('');
   const [palette, setPalette] = useState('auto');
   const [archetype, setArchetype] = useState('auto');
   const [metaphor, setMetaphor] = useState('');

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Inbox, Feather, Image as ImageIcon, Compass } from 'lucide-react';
+import { Inbox, Feather, Image as ImageIcon, Compass, Rss } from 'lucide-react';
 import { api } from './api';
 import CaptureInbox from './components/CaptureInbox';
 import EditorialStudio from './components/EditorialStudio';
 import CoverStudio from './components/CoverStudio';
 import StanceMemory from './components/StanceMemory';
+import InspirationRadar from './components/InspirationRadar';
 
 const TABS = [
   { id: 'inbox', label: 'Capture Inbox', icon: Inbox },
+  { id: 'radar', label: 'Inspiration & Bank', icon: Rss },
   { id: 'studio', label: 'Editorial Studio', icon: Feather },
   { id: 'covers', label: 'Cover Studio', icon: ImageIcon },
   { id: 'memory', label: 'Stances & Stats', icon: Compass },
@@ -76,6 +78,7 @@ export default function App() {
 
       <main className="max-w-7xl mx-auto px-5 py-7">
         {activeTab === 'inbox' && <CaptureInbox onOpenInStudio={handleOpenIdeaInStudio} />}
+        {activeTab === 'radar' && <InspirationRadar onOpenInStudio={handleOpenIdeaInStudio} />}
         {activeTab === 'studio' && (
           <EditorialStudio seedDraft={seedDraft} onClearSeed={() => setSeedDraft(null)} />
         )}

@@ -244,6 +244,10 @@ def run_eval(
         str | None,
         typer.Option("--frontier-model", help="Override frontier LiteLLM model for live eval."),
     ] = None,
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", help="Optional max number of dataset inputs per contract."),
+    ] = None,
 ) -> None:
     """Run automated eval harness over evals/datasets/ and print Markdown benchmark table."""
     if format_ not in _VALID_FORMATS:
@@ -261,6 +265,7 @@ def run_eval(
             mode=cast(EvalMode, mode),
             fast_model=fast_model,
             frontier_model=frontier_model,
+            limit=limit,
         )
     )
     typer.echo(table)
@@ -343,12 +348,15 @@ def image(
         typer.Option("--output", "-o", help="Output image path (defaults to .meijin/images/)."),
     ] = None,
     eyebrow: Annotated[
-        str,
-        typer.Option("--eyebrow", help="Small uppercase label above the headline."),
-    ] = "AI FROM THE TRENCHES",
+        str | None,
+        typer.Option(
+            "--eyebrow",
+            help="Small uppercase label above headline (defaults to MEIJIN_PUBLICATION_EYEBROW).",
+        ),
+    ] = None,
     series: Annotated[
         str,
-        typer.Option("--series", help="Optional series subtitle (e.g. 'THE 42 PROBLEM / PART 4')."),
+        typer.Option("--series", help="Optional series subtitle (e.g. 'SERIES / PART 1')."),
     ] = "",
     metaphor: Annotated[
         str,

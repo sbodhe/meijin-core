@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
 from meijin.graphs.attribution_graph import _compute_group_lift
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR
+from meijin.ingest.rss import FetchBytesFn, attach_stance_matches, fetch_feed_articles
 from meijin.linters.voice_linter import (
     DEFAULT_CONTRACT_PATH,
     _extract_sentences,
@@ -33,6 +34,7 @@ from meijin.media.image_gen import (
     SCENE_ARCHETYPES,
     ArchetypeName,
     PaletteName,
+    default_eyebrow,
     generate_article_image,
 )
 from meijin.storage.db import DEFAULT_DB_PATH, Database
@@ -76,12 +78,25 @@ class DraftSaveRequest(BaseModel):
 class ImageGenerateRequest(BaseModel):
     draft_filename: str | None = None
     draft_text: str | None = None
-    eyebrow: str = "AI FROM THE TRENCHES"
+    eyebrow: str | None = None
     series_label: str = ""
     metaphor_notes: str = ""
     palette: PaletteName = "auto"
     archetype: ArchetypeName = "auto"
     aspect_ratio: str = "3:2"
+
+
+class FeedCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1)
+    url: str = Field(..., min_length=8)
+
+
+class HarvestRequest(BaseModel):
+    title: str = Field(..., min_length=1)
+    quote: str = Field(..., min_length=1)
+    source_url: str = ""
+    angle_note: str = ""
+    tags: list[str] = Field(default_factory=list)
 
 
 def _validate_filename(filename: str) -> str:
@@ -114,6 +129,7 @@ def create_app(
     refs_dir: Path | str = DEFAULT_REFS_DIR,
     studio_dist_dir: Path | str = Path("studio/dist"),
     llm_client_factory: Callable[[], LLMClient] = LLMClient,
+    feed_fetch_fn: FetchBytesFn | None = None,
 ) -> FastAPI:
     """Create the local FastAPI bridge for Meijin Studio."""
     db = Database(db_path)
@@ -162,6 +178,7 @@ def create_app(
         ]
         return {
             "ideas_count": len(ideas),
+            "feeds_count": len(db.list_feeds()),
             "drafts_count": len(draft_files),
             "active_stances": len(active_stances),
             "evolved_stances": len(evolved_stances),
@@ -169,6 +186,7 @@ def create_app(
             "telemetry_count": len(telemetry),
             "reference_images": len(ref_files),
             "generated_images": len(gen_files),
+            "default_eyebrow": default_eyebrow(),
         }
 
     # ------------------------------------------------------------------
@@ -449,6 +467,72 @@ def create_app(
             "model": res.model,
             "reference_files": res.reference_files,
         }
+
+    # ------------------------------------------------------------------
+    # Inspiration Radar (RSS Feeds + Stance Overlap + Idea Harvester)
+    # ------------------------------------------------------------------
+    @app.get("/api/feeds")
+    def list_feeds_api() -> list[dict[str, Any]]:
+        return db.list_feeds()
+
+    @app.post("/api/feeds")
+    def add_feed_api(req: FeedCreateRequest) -> dict[str, Any]:
+        url = req.url.strip()
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Feed URL must start with http:// or https://")
+        return db.add_feed(
+            feed_id=f"feed-{uuid.uuid4().hex[:8]}",
+            title=req.title.strip(),
+            url=url,
+        )
+
+    @app.delete("/api/feeds/{feed_id}")
+    def delete_feed_api(feed_id: str) -> dict[str, bool]:
+        if not db.delete_feed(feed_id):
+            raise HTTPException(status_code=404, detail="Feed not found.")
+        return {"deleted": True}
+
+    @app.get("/api/feeds/articles")
+    async def fetch_feed_articles_api(
+        limit_per_feed: int = Query(default=5, ge=1, le=15),
+    ) -> dict[str, Any]:
+        feeds = db.list_feeds()
+        collected = []
+        errors: list[dict[str, str]] = []
+        for feed in feeds:
+            try:
+                items = await fetch_feed_articles(
+                    url=feed["url"],
+                    feed_title=feed["title"],
+                    limit=limit_per_feed,
+                    fetch_fn=feed_fetch_fn,
+                )
+                collected.extend(attach_stance_matches(items, db, max_matches=2))
+            except Exception as exc:
+                errors.append({"feed": feed["title"], "error": str(exc)})
+        collected.sort(key=lambda item: item.published_at or "", reverse=True)
+        return {
+            "articles": [item.model_dump(mode="json") for item in collected],
+            "errors": errors,
+        }
+
+    @app.post("/api/feeds/harvest")
+    def harvest_article_api(req: HarvestRequest) -> dict[str, Any]:
+        parts = [f'> "{req.quote.strip()}"']
+        if req.source_url.strip():
+            parts.append(f"Source: {req.source_url.strip()}")
+        if req.angle_note.strip():
+            parts.append(f"My angle: {req.angle_note.strip()}")
+        content = "\n\n".join(parts)
+        tags = list(dict.fromkeys([*req.tags, "harvested"]))
+        return db.save_idea(
+            idea_id=f"harv-{uuid.uuid4().hex[:10]}",
+            title=req.title.strip(),
+            content=content,
+            source_kind="harvest",
+            status="spark",
+            tags=tags,
+        )
 
     # Serve built React Studio bundle when available
     dist_path = Path(studio_dist_dir)
