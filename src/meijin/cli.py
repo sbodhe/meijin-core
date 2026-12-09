@@ -21,7 +21,12 @@ from meijin.linters.voice_linter import (
     write_default_voice_contract,
 )
 from meijin.llm.client import LLMClient
-from meijin.media.image_gen import DEFAULT_REFS_DIR, generate_article_image
+from meijin.media.image_gen import (
+    DEFAULT_REFS_DIR,
+    ArchetypeName,
+    PaletteName,
+    generate_article_image,
+)
 from meijin.storage.db import DEFAULT_DB_PATH, Database
 
 _VALID_FORMATS = ("short_post", "long_post", "carousel", "thread")
@@ -349,6 +354,23 @@ def image(
         str,
         typer.Option("--metaphor", help="Optional visual metaphor direction for the illustration."),
     ] = "",
+    palette: Annotated[
+        str,
+        typer.Option(
+            "--palette",
+            help="Color palette: auto | indigo | terracotta | sage | ochre | parchment.",
+        ),
+    ] = "auto",
+    archetype: Annotated[
+        str,
+        typer.Option(
+            "--archetype",
+            help=(
+                "Scene world: auto | botanical | nautical_map | diorama | "
+                "craft_box | human_hands | editorial_object."
+            ),
+        ),
+    ] = "auto",
     aspect_ratio: Annotated[
         str,
         typer.Option("--aspect-ratio", help="Image aspect ratio (e.g. 3:2, 16:9, 1:1)."),
@@ -362,7 +384,7 @@ def image(
         typer.Option("--max-refs", help="Maximum number of reference images to attach."),
     ] = 3,
 ) -> None:
-    """Generate a style-matched editorial cover image from reference images."""
+    """Generate a style-matched, visually varied editorial cover image from reference images."""
     llm_client = LLMClient(image_model=image_model)
     result = asyncio.run(
         generate_article_image(
@@ -373,13 +395,16 @@ def image(
             eyebrow=eyebrow,
             series_label=series,
             metaphor_notes=metaphor,
+            palette=cast(PaletteName, palette),
+            archetype=cast(ArchetypeName, archetype),
             aspect_ratio=aspect_ratio,
             max_refs=max_refs,
         )
     )
     typer.echo(
-        f"Generated cover ({result.model}) -> {result.output_path} | "
-        f"{result.bytes_written // 1024} KB | refs={len(result.reference_files)}"
+        f"Generated cover ({result.model}, {result.palette}/{result.archetype}) -> "
+        f"{result.output_path} | {result.bytes_written // 1024} KB | "
+        f"refs={len(result.reference_files)}"
     )
 
 
