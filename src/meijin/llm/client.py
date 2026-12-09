@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal, TypeVar
 
 import litellm
+from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 ModelTier = Literal["fast", "frontier"]
@@ -143,6 +144,7 @@ class LLMClient:
         completion_fn: CompletionFn | None = None,
         embedding_fn: EmbeddingFn | None = None,
     ) -> None:
+        load_dotenv(override=False)
         self.fast_model = fast_model or os.getenv("MEIJIN_FAST_MODEL", DEFAULT_FAST_MODEL)
         self.frontier_model = frontier_model or os.getenv(
             "MEIJIN_FRONTIER_MODEL", DEFAULT_FRONTIER_MODEL
