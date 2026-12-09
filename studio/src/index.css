@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+@theme {
+  --color-parchment: #f6efe2;
+  --color-parchment-deep: #ece1ce;
+  --color-paper: #fbf7ef;
+  --color-ink: #2a211b;
+  --color-ink-muted: #6e5e52;
+  --color-cobalt: #234785;
+  --color-terracotta: #b84a2e;
+  --color-sage: #4d6b53;
+  --color-gold: #b68a35;
+  --color-border: #dfd3be;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--color-parchment);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.editorial-prose h1 {
+  font-family: var(--font-serif);
+  font-size: 2.35rem;
+  line-height: 1.1;
+  margin-bottom: 1.1rem;
+  color: var(--color-ink);
+}
+
+.editorial-prose h2 {
+  font-family: var(--font-serif);
+  font-size: 1.65rem;
+  line-height: 1.2;
+  margin-top: 1.75rem;
+  margin-bottom: 0.75rem;
+  color: var(--color-ink);
+}
+
+.editorial-prose h3 {
+  font-weight: 600;
+  font-size: 1.05rem;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  color: var(--color-cobalt);
+}
+
+.editorial-prose p {
+  margin-bottom: 0.95rem;
+  line-height: 1.72;
+  font-size: 1rem;
+}
+
+.editorial-prose em {
+  font-style: italic;
+  color: #3a2d24;
+}
+
+.editorial-prose hr {
+  border: none;
+  border-top: 1px solid var(--color-gold);
+  width: 5rem;
+  margin: 1.75rem auto;
+  opacity: 0.7;
+}

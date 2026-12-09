@@ -1,0 +1,465 @@
+"""Local-first FastAPI server bridging Meijin Studio UI to meijin-core."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
+from meijin.graphs.attribution_graph import _compute_group_lift
+from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR
+from meijin.linters.voice_linter import (
+    DEFAULT_CONTRACT_PATH,
+    _extract_sentences,
+    lint_text,
+    load_voice_contract,
+    write_default_voice_contract,
+)
+from meijin.llm.client import LLMClient
+from meijin.media.image_gen import (
+    COVER_PALETTES,
+    DEFAULT_IMAGES_DIR,
+    DEFAULT_REFS_DIR,
+    SCENE_ARCHETYPES,
+    ArchetypeName,
+    PaletteName,
+    generate_article_image,
+)
+from meijin.storage.db import DEFAULT_DB_PATH, Database
+
+_WORD_RE = re.compile(r"\b[\w'-]+\b")
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+class LintRequest(BaseModel):
+    text: str
+
+
+class PolishRequest(BaseModel):
+    text: str
+    mode: Literal["deterministic", "llm"] = "deterministic"
+
+
+class BanPhraseRequest(BaseModel):
+    phrase: str = Field(..., min_length=1)
+
+
+class IdeaCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1)
+    source_kind: str = "note"
+    status: str = "inbox"
+    tags: list[str] = Field(default_factory=list)
+
+
+class IdeaUpdateRequest(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    status: str | None = None
+    tags: list[str] | None = None
+
+
+class DraftSaveRequest(BaseModel):
+    content: str
+
+
+class ImageGenerateRequest(BaseModel):
+    draft_filename: str | None = None
+    draft_text: str | None = None
+    eyebrow: str = "AI FROM THE TRENCHES"
+    series_label: str = ""
+    metaphor_notes: str = ""
+    palette: PaletteName = "auto"
+    archetype: ArchetypeName = "auto"
+    aspect_ratio: str = "3:2"
+
+
+def _validate_filename(filename: str) -> str:
+    if not _SAFE_FILENAME_RE.match(filename) or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    return filename
+
+
+def _read_text_safe(path: Path) -> str:
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252")
+
+
+def _cadence_stats(text: str) -> tuple[int, int, float]:
+    sentences = _extract_sentences(text)
+    words = sum(len(_WORD_RE.findall(s)) for s in sentences)
+    avg = round(words / len(sentences), 1) if sentences else 0.0
+    return words, len(sentences), avg
+
+
+def create_app(
+    *,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    contract_path: Path | str = DEFAULT_CONTRACT_PATH,
+    drafts_dir: Path | str = DEFAULT_DRAFTS_DIR,
+    images_dir: Path | str = DEFAULT_IMAGES_DIR,
+    refs_dir: Path | str = DEFAULT_REFS_DIR,
+    studio_dist_dir: Path | str = Path("studio/dist"),
+    llm_client_factory: Callable[[], LLMClient] = LLMClient,
+) -> FastAPI:
+    """Create the local FastAPI bridge for Meijin Studio."""
+    db = Database(db_path)
+    db.migrate()
+    contract_file = Path(contract_path)
+    if not contract_file.exists():
+        write_default_voice_contract(contract_file)
+
+    drafts_root = Path(drafts_dir)
+    images_root = Path(images_dir)
+    refs_root = Path(refs_dir)
+    drafts_root.mkdir(parents=True, exist_ok=True)
+    images_root.mkdir(parents=True, exist_ok=True)
+
+    app = FastAPI(title="Meijin Studio API", version="0.3.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8420",
+            "http://127.0.0.1:8420",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/overview")
+    def get_overview() -> dict[str, Any]:
+        active_stances = db.list_stances(status="active")
+        evolved_stances = db.list_stances(status="evolved")
+        edges = db.list_stance_edges()
+        telemetry = db.list_telemetry()
+        ideas = db.list_ideas()
+        draft_files = sorted(drafts_root.glob("*.md"))
+        ref_files = [
+            p
+            for p in (refs_root.iterdir() if refs_root.exists() else [])
+            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+        ]
+        gen_files = [
+            p
+            for p in images_root.iterdir()
+            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+        ]
+        return {
+            "ideas_count": len(ideas),
+            "drafts_count": len(draft_files),
+            "active_stances": len(active_stances),
+            "evolved_stances": len(evolved_stances),
+            "stance_edges": len(edges),
+            "telemetry_count": len(telemetry),
+            "reference_images": len(ref_files),
+            "generated_images": len(gen_files),
+        }
+
+    # ------------------------------------------------------------------
+    # Voice Contract & Instant Deterministic Linter
+    # ------------------------------------------------------------------
+    @app.get("/api/contract")
+    def get_contract() -> dict[str, Any]:
+        return load_voice_contract(contract_file).model_dump(mode="json")
+
+    @app.post("/api/contract/ban-phrase")
+    def ban_phrase(req: BanPhraseRequest) -> dict[str, Any]:
+        phrase = req.phrase.strip().lower()
+        if not phrase:
+            raise HTTPException(status_code=400, detail="Phrase cannot be empty.")
+        contract = load_voice_contract(contract_file)
+        if phrase not in {p.lower() for p in contract.banned_phrases}:
+            data = contract.model_dump(mode="json")
+            data["avg_sentence_words"] = list(contract.avg_sentence_words)
+            data["banned_phrases"].append(phrase)
+            contract_file.write_text(
+                yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+            contract = load_voice_contract(contract_file)
+        return contract.model_dump(mode="json")
+
+    @app.post("/api/lint")
+    def lint_draft_api(req: LintRequest) -> dict[str, Any]:
+        contract = load_voice_contract(contract_file)
+        violations = lint_text(req.text, contract)
+        words, sentence_count, avg_words = _cadence_stats(req.text)
+        return {
+            "violations": [v.model_dump(mode="json") for v in violations],
+            "word_count": words,
+            "sentence_count": sentence_count,
+            "avg_sentence_words": avg_words,
+            "target_bounds": list(contract.avg_sentence_words),
+            "max_paragraph_lines": contract.max_paragraph_lines,
+        }
+
+    @app.post("/api/polish")
+    async def polish_draft_api(req: PolishRequest) -> dict[str, Any]:
+        contract = load_voice_contract(contract_file)
+        if req.mode == "llm":
+            result = await polish_article_llm(req.text, contract, llm_client_factory())
+        else:
+            result = polish_article_deterministic(req.text, contract)
+        return result.model_dump(mode="json")
+
+    # ------------------------------------------------------------------
+    # Capture Inbox & Voice-Note Transcription
+    # ------------------------------------------------------------------
+    @app.get("/api/ideas")
+    def list_ideas_api(status: str | None = Query(default=None)) -> list[dict[str, Any]]:
+        return db.list_ideas(status=status)
+
+    @app.post("/api/ideas")
+    def create_idea_api(req: IdeaCreateRequest) -> dict[str, Any]:
+        idea_id = f"idea-{uuid.uuid4().hex[:10]}"
+        return db.save_idea(
+            idea_id=idea_id,
+            title=req.title.strip(),
+            content=req.content.strip(),
+            source_kind=req.source_kind,
+            status=req.status,
+            tags=req.tags,
+        )
+
+    @app.patch("/api/ideas/{idea_id}")
+    def update_idea_api(idea_id: str, req: IdeaUpdateRequest) -> dict[str, Any]:
+        existing = db.get_idea(idea_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Idea not found.")
+        return db.save_idea(
+            idea_id=idea_id,
+            title=req.title if req.title is not None else existing["title"],
+            content=req.content if req.content is not None else existing["content"],
+            source_kind=existing["source_kind"],
+            status=req.status if req.status is not None else existing["status"],
+            tags=req.tags if req.tags is not None else existing["tags"],
+            created_at=existing["created_at"],
+        )
+
+    @app.delete("/api/ideas/{idea_id}")
+    def delete_idea_api(idea_id: str) -> dict[str, bool]:
+        if not db.delete_idea(idea_id):
+            raise HTTPException(status_code=404, detail="Idea not found.")
+        return {"deleted": True}
+
+    @app.post("/api/ideas/transcribe")
+    async def transcribe_voice_note(
+        audio: UploadFile = File(...),  # noqa: B008
+        title: str = Query(default="Voice Note"),
+    ) -> dict[str, Any]:
+        audio_bytes = await audio.read()
+        if not audio_bytes:
+            raise HTTPException(status_code=400, detail="Empty audio upload.")
+        mime = audio.content_type or "audio/webm"
+        client = llm_client_factory()
+        try:
+            transcript = await client.transcribe_audio(audio_bytes=audio_bytes, mime_type=mime)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        first_line = transcript.splitlines()[0].strip()[:72]
+        idea_title = title if title != "Voice Note" else (first_line or "Voice Note")
+        return db.save_idea(
+            idea_id=f"voice-{uuid.uuid4().hex[:10]}",
+            title=idea_title,
+            content=transcript,
+            source_kind="voice_note",
+            status="inbox",
+            tags=["voice-note"],
+        )
+
+    # ------------------------------------------------------------------
+    # Drafts Workspace (.meijin/drafts/)
+    # ------------------------------------------------------------------
+    @app.get("/api/drafts")
+    def list_drafts_api() -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for path in sorted(drafts_root.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
+            content = _read_text_safe(path)
+            first_heading = next(
+                (ln[2:].strip() for ln in content.splitlines() if ln.startswith("# ")),
+                path.stem,
+            )
+            words, _, avg = _cadence_stats(content)
+            items.append(
+                {
+                    "filename": path.name,
+                    "title": first_heading,
+                    "word_count": words,
+                    "avg_sentence_words": avg,
+                    "modified_at": path.stat().st_mtime,
+                }
+            )
+        return items
+
+    @app.get("/api/drafts/{filename}")
+    def get_draft_api(filename: str) -> dict[str, Any]:
+        safe = _validate_filename(filename)
+        target = drafts_root / safe
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Draft not found.")
+        return {"filename": safe, "content": _read_text_safe(target)}
+
+    @app.put("/api/drafts/{filename}")
+    def save_draft_api(filename: str, req: DraftSaveRequest) -> dict[str, Any]:
+        safe = _validate_filename(filename)
+        if not safe.endswith(".md"):
+            safe = f"{safe}.md"
+        target = drafts_root / safe
+        target.write_text(req.content, encoding="utf-8")
+        return {"filename": safe, "saved": True}
+
+    # ------------------------------------------------------------------
+    # Stance Memory & Attribution Telemetry
+    # ------------------------------------------------------------------
+    @app.get("/api/stances")
+    def get_stances_api(q: str | None = Query(default=None)) -> dict[str, Any]:
+        if q and q.strip():
+            tokens = re.findall(r"[A-Za-z0-9_]+", q)
+            raw_stances = (
+                db.search_stances_fts(" OR ".join(tokens), limit=50)
+                if tokens
+                else db.list_stances()
+            )
+        else:
+            raw_stances = db.list_stances()
+
+        stances = []
+        for row in raw_stances:
+            cleaned = dict(row)
+            cleaned.pop("embedding", None)
+            stances.append(cleaned)
+        return {"stances": stances, "edges": db.list_stance_edges()}
+
+    @app.get("/api/telemetry")
+    def get_telemetry_api() -> dict[str, Any]:
+        records = db.list_telemetry()
+        baseline = (
+            sum(rec.signal_score for rec in records) / len(records) if records else 0.0
+        )
+        by_hook = _compute_group_lift(records, key_fn="hook_pattern", baseline=baseline)
+        by_pillar = _compute_group_lift(records, key_fn="content_pillar", baseline=baseline)
+        return {
+            "total_records": len(records),
+            "baseline_signal_score": baseline,
+            "by_hook_pattern": [r.model_dump(mode="json") for r in by_hook],
+            "by_content_pillar": [r.model_dump(mode="json") for r in by_pillar],
+            "records": [r.model_dump(mode="json") for r in records],
+        }
+
+    # ------------------------------------------------------------------
+    # Cover Studio & Image Generation
+    # ------------------------------------------------------------------
+    @app.get("/api/images")
+    def list_images_api() -> dict[str, Any]:
+        def _scan(folder: Path, bucket: str) -> list[dict[str, Any]]:
+            if not folder.exists():
+                return []
+            exts = {".png", ".jpg", ".jpeg", ".webp"}
+            files = sorted(
+                (p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in exts),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            return [
+                {
+                    "filename": p.name,
+                    "bucket": bucket,
+                    "url": f"/api/images/file/{bucket}/{p.name}",
+                    "size_kb": max(1, p.stat().st_size // 1024),
+                }
+                for p in files
+            ]
+
+        return {
+            "generated": _scan(images_root, "generated"),
+            "references": _scan(refs_root, "references"),
+            "palettes": list(COVER_PALETTES.keys()),
+            "archetypes": list(SCENE_ARCHETYPES.keys()),
+        }
+
+    @app.get("/api/images/file/{bucket}/{filename}")
+    def serve_image_file(bucket: str, filename: str) -> FileResponse:
+        safe = _validate_filename(filename)
+        bucket_map = {"generated": images_root, "references": refs_root}
+        folder = bucket_map.get(bucket)
+        if folder is None:
+            raise HTTPException(status_code=400, detail="Invalid image bucket.")
+        target = folder / safe
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Image not found.")
+        return FileResponse(target)
+
+    @app.post("/api/images/generate")
+    async def generate_image_api(req: ImageGenerateRequest) -> dict[str, Any]:
+        if req.draft_filename:
+            safe = _validate_filename(req.draft_filename)
+            draft_file = drafts_root / safe
+            if not draft_file.exists():
+                raise HTTPException(status_code=404, detail="Draft file not found.")
+            temp_created = False
+        elif req.draft_text and req.draft_text.strip():
+            draft_file = drafts_root / f"_img_tmp_{uuid.uuid4().hex[:8]}.md"
+            draft_file.write_text(req.draft_text, encoding="utf-8")
+            temp_created = True
+        else:
+            raise HTTPException(status_code=400, detail="Provide draft_filename or draft_text.")
+
+        out_name = f"cover-{uuid.uuid4().hex[:8]}.png"
+        try:
+            res = await generate_article_image(
+                draft_path=draft_file,
+                llm_client=llm_client_factory(),
+                refs_dir=refs_root,
+                output_path=images_root / out_name,
+                eyebrow=req.eyebrow,
+                series_label=req.series_label,
+                metaphor_notes=req.metaphor_notes,
+                palette=req.palette,
+                archetype=req.archetype,
+                aspect_ratio=req.aspect_ratio,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            if temp_created and draft_file.exists():
+                draft_file.unlink()
+
+        return {
+            "filename": res.output_path.name,
+            "url": f"/api/images/file/generated/{res.output_path.name}",
+            "palette": res.palette,
+            "archetype": res.archetype,
+            "model": res.model,
+            "reference_files": res.reference_files,
+        }
+
+    # Serve built React Studio bundle when available
+    dist_path = Path(studio_dist_dir)
+    if dist_path.exists() and (dist_path / "index.html").exists():
+        assets_dir = dist_path / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}")
+        def serve_spa(full_path: str) -> FileResponse:
+            _ = full_path
+            return FileResponse(dist_path / "index.html")
+
+    return app

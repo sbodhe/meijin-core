@@ -23,6 +23,7 @@ DEFAULT_FAST_MODEL = "anthropic/claude-3-5-haiku-latest"
 DEFAULT_FRONTIER_MODEL = "anthropic/claude-sonnet-4-6"
 DEFAULT_EMBEDDING_MODEL = "openai/text-embedding-3-small"
 DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image"
+DEFAULT_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*", flags=re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
@@ -127,6 +128,7 @@ def _extract_cost_usd(response: Any) -> float:
 CompletionFn = Callable[..., Awaitable[Any]]
 EmbeddingFn = Callable[..., Awaitable[Any]]
 ImageFn = Callable[..., Awaitable[tuple[bytes, str]]]
+TranscribeFn = Callable[..., Awaitable[str]]
 
 
 def _extract_embedding_vector(response: Any) -> list[float]:
@@ -147,10 +149,12 @@ class LLMClient:
         frontier_model: str | None = None,
         embedding_model: str | None = None,
         image_model: str | None = None,
+        transcribe_model: str | None = None,
         temperature: float = 0.2,
         completion_fn: CompletionFn | None = None,
         embedding_fn: EmbeddingFn | None = None,
         image_fn: ImageFn | None = None,
+        transcribe_fn: TranscribeFn | None = None,
     ) -> None:
         load_dotenv(override=False)
         self.fast_model = fast_model or os.getenv("MEIJIN_FAST_MODEL", DEFAULT_FAST_MODEL)
@@ -161,10 +165,14 @@ class LLMClient:
             "MEIJIN_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL
         )
         self.image_model = image_model or os.getenv("MEIJIN_IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
+        self.transcribe_model = transcribe_model or os.getenv(
+            "MEIJIN_TRANSCRIBE_MODEL", DEFAULT_TRANSCRIBE_MODEL
+        )
         self.temperature = temperature
         self._completion_fn: CompletionFn = completion_fn or litellm.acompletion
         self._embedding_fn: EmbeddingFn = embedding_fn or litellm.aembedding
         self._image_fn: ImageFn | None = image_fn
+        self._transcribe_fn: TranscribeFn | None = transcribe_fn
         self.cost_tracker = RunCostTracker()
 
     def model_for_tier(self, tier: ModelTier) -> str:
@@ -295,3 +303,71 @@ class LLMClient:
                     return base64.b64decode(inline["data"]), mime
 
         raise RuntimeError("Gemini image API returned no image payload in response.")
+
+    async def transcribe_audio(
+        self,
+        *,
+        audio_bytes: bytes,
+        mime_type: str = "audio/webm",
+        model: str | None = None,
+    ) -> str:
+        """Transcribe a voice note using Gemini multimodal audio API (isolated in LLMClient)."""
+        active_model = (
+            (model or self.transcribe_model).removeprefix("gemini/").removeprefix("models/")
+        )
+
+        if self._transcribe_fn is not None:
+            transcript = await self._transcribe_fn(
+                audio_bytes=audio_bytes,
+                mime_type=mime_type,
+                model=active_model,
+            )
+            self.cost_tracker.call_count += 1
+            return transcript
+
+        api_key = os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            raise ValueError(
+                "GEMINI_API_KEY must be set in environment or .env to transcribe voice notes."
+            )
+
+        data_b64 = base64.b64encode(audio_bytes).decode("ascii")
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"inlineData": {"mimeType": mime_type, "data": data_b64}},
+                        {
+                            "text": (
+                                "Transcribe this voice note accurately into clean, plain text "
+                                "paragraphs. Preserve the speaker's exact phrasing and ideas "
+                                "without adding commentary or filler."
+                            )
+                        },
+                    ]
+                }
+            ]
+        }
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{active_model}:generateContent?key={api_key}"
+        )
+
+        async with httpx.AsyncClient(timeout=120.0) as http:
+            resp = await http.post(url, json=payload)
+            if resp.status_code >= 400:
+                raise RuntimeError(
+                    f"Gemini transcription API error {resp.status_code}: {resp.text[:400]}"
+                )
+            data = resp.json()
+
+        self.cost_tracker.call_count += 1
+        chunks: list[str] = []
+        for candidate in data.get("candidates", []):
+            for part in candidate.get("content", {}).get("parts", []):
+                if isinstance(part.get("text"), str):
+                    chunks.append(part["text"].strip())
+        transcript = "\n\n".join(c for c in chunks if c).strip()
+        if not transcript:
+            raise RuntimeError("Gemini transcription API returned empty text.")
+        return transcript

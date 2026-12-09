@@ -60,6 +60,17 @@ CREATE TABLE IF NOT EXISTS telemetry (
     signal_score REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ideas (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_kind TEXT NOT NULL DEFAULT 'note',
+    status TEXT NOT NULL DEFAULT 'inbox',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS stances_fts USING fts5(
     id UNINDEXED,
     topic_cluster,
@@ -451,3 +462,73 @@ class Database:
             profile_visits=row["profile_visits"],
             signal_score=row["signal_score"],
         )
+
+    # ------------------------------------------------------------------
+    # Ideas Inbox CRUD (v0.3 Studio)
+    # ------------------------------------------------------------------
+    def save_idea(
+        self,
+        *,
+        idea_id: str,
+        title: str,
+        content: str,
+        source_kind: str = "note",
+        status: str = "inbox",
+        tags: list[str] | None = None,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert or update an idea card in the Capture Inbox."""
+        now = _utc_now_iso()
+        ts = created_at or now
+        tags_json = json.dumps(tags or [])
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO ideas (
+                    id, title, content, source_kind, status, tags_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    content = excluded.content,
+                    source_kind = excluded.source_kind,
+                    status = excluded.status,
+                    tags_json = excluded.tags_json,
+                    updated_at = excluded.updated_at
+                """,
+                (idea_id, title, content, source_kind, status, tags_json, ts, now),
+            )
+            row = conn.execute("SELECT * FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+            return self._row_to_idea(row)
+
+    def list_ideas(self, status: str | None = None) -> list[dict[str, Any]]:
+        """List captured ideas ordered newest first."""
+        with self.connect() as conn:
+            if status is not None:
+                rows = conn.execute(
+                    "SELECT * FROM ideas WHERE status = ? ORDER BY updated_at DESC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM ideas ORDER BY updated_at DESC"
+                ).fetchall()
+            return [self._row_to_idea(row) for row in rows]
+
+    def get_idea(self, idea_id: str) -> dict[str, Any] | None:
+        """Fetch a single idea card by id."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+            return self._row_to_idea(row) if row else None
+
+    def delete_idea(self, idea_id: str) -> bool:
+        """Delete an idea card by id."""
+        with self.connect() as conn:
+            cursor = conn.execute("DELETE FROM ideas WHERE id = ?", (idea_id,))
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_idea(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["tags"] = json.loads(item.pop("tags_json", "[]") or "[]")
+        return item

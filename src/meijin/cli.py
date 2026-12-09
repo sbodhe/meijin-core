@@ -408,5 +408,27 @@ def image(
     )
 
 
+@app.command()
+def studio(
+    host: Annotated[str, typer.Option("--host", help="Bind host address.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Port for Meijin Studio server.")] = 8420,
+    db_path: Annotated[
+        Path,
+        typer.Option("--db-path", help="Path to local SQLite store."),
+    ] = DEFAULT_DB_PATH,
+    contract: Annotated[
+        Path,
+        typer.Option("--contract", help="Path to voice_contract.yaml."),
+    ] = DEFAULT_CONTRACT_PATH,
+) -> None:
+    """Launch the local Meijin Studio API & web UI server."""
+    import uvicorn
+
+    from meijin.api.server import create_app
+
+    typer.echo(f"Starting Meijin Studio at http://{host}:{port}")
+    uvicorn.run(create_app(db_path=db_path, contract_path=contract), host=host, port=port)
+
+
 if __name__ == "__main__":
     app()

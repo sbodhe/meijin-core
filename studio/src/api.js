@@ -1,0 +1,79 @@
+const BASE = '';
+
+async function request(path, options = {}) {
+  const res = await fetch(`${BASE}${path}`, options);
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      detail = body.detail || detail;
+    } catch {
+      // ignore parse error
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export const api = {
+  overview: () => request('/api/overview'),
+  contract: () => request('/api/contract'),
+  banPhrase: (phrase) =>
+    request('/api/contract/ban-phrase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phrase }),
+    }),
+  lint: (text) =>
+    request('/api/lint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
+  polish: (text, mode = 'deterministic') =>
+    request('/api/polish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, mode }),
+    }),
+  listIdeas: () => request('/api/ideas'),
+  createIdea: (payload) =>
+    request('/api/ideas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  updateIdea: (id, payload) =>
+    request(`/api/ideas/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteIdea: (id) => request(`/api/ideas/${id}`, { method: 'DELETE' }),
+  transcribeVoiceNote: async (blob, title = 'Voice Note') => {
+    const form = new FormData();
+    form.append('audio', blob, 'voice-note.webm');
+    return request(`/api/ideas/transcribe?title=${encodeURIComponent(title)}`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  listDrafts: () => request('/api/drafts'),
+  getDraft: (filename) => request(`/api/drafts/${encodeURIComponent(filename)}`),
+  saveDraft: (filename, content) =>
+    request(`/api/drafts/${encodeURIComponent(filename)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    }),
+  getStances: (q = '') =>
+    request(q ? `/api/stances?q=${encodeURIComponent(q)}` : '/api/stances'),
+  getTelemetry: () => request('/api/telemetry'),
+  listImages: () => request('/api/images'),
+  generateImage: (payload) =>
+    request('/api/images/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+};
