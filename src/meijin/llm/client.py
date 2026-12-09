@@ -9,10 +9,12 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, TypeVar
 
-import httpx
-import litellm
-from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
+import httpx  # noqa: E402
+import litellm  # noqa: E402
+from dotenv import load_dotenv  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
 litellm.drop_params = True
 

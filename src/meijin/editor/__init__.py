@@ -1,4 +1,4 @@
-"""Editorial Markdown formatting utilities for publication-ready articles."""
+"""Editorial Markdown formatting and comment-driven revision utilities."""
 
 from meijin.editor.formatter import (
     PolishedArticlePayload,
@@ -6,10 +6,20 @@ from meijin.editor.formatter import (
     polish_article_deterministic,
     polish_article_llm,
 )
+from meijin.editor.reviser import (
+    InlineComment,
+    RevisedDraftPayload,
+    RevisionResult,
+    revise_draft_with_comments,
+)
 
 __all__ = [
+    "InlineComment",
     "PolishResult",
     "PolishedArticlePayload",
+    "RevisedDraftPayload",
+    "RevisionResult",
     "polish_article_deterministic",
     "polish_article_llm",
+    "revise_draft_with_comments",
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from meijin.api.server import create_app
 from meijin.llm.client import LLMClient
+from meijin.storage.db import Database
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
@@ -19,6 +21,20 @@ def _make_test_app(tmp_path: Path) -> TestClient:
 
     async def fake_image(**kwargs: Any) -> tuple[bytes, str]:
         return PNG_BYTES, "image/png"
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        payload = {
+            "revised_markdown": (
+                "# Part 4\n\n"
+                "Teams doubled quarterly launches while customer retention stayed flat.\n"
+            ),
+            "applied_changes": ["Clarified release cadence to quarterly launches."],
+        }
+        return {
+            "choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+            "cost_usd": 0.0005,
+        }
 
     refs_dir = tmp_path / "refs"
     refs_dir.mkdir()
@@ -41,6 +57,7 @@ def _make_test_app(tmp_path: Path) -> TestClient:
         refs_dir=refs_dir,
         studio_dist_dir=tmp_path / "no-dist",
         llm_client_factory=lambda: LLMClient(
+            completion_fn=fake_completion,
             transcribe_fn=fake_transcribe,
             image_fn=fake_image,
         ),
@@ -172,3 +189,58 @@ def test_studio_api_ideas_voice_transcribe_drafts_and_images(tmp_path: Path) -> 
     assert harvested.json()["source_kind"] == "harvest"
     assert harvested.json()["status"] == "spark"
     assert client.delete(f"/api/feeds/{feed_id}").status_code == 200
+
+
+def test_studio_api_revise_and_enriched_stance_edges(tmp_path: Path) -> None:
+    client = _make_test_app(tmp_path)
+
+    # Seed two stances and a refines edge directly in SQLite
+    db = Database(tmp_path / "store.db")
+    db.upsert_stance(
+        stance_id="st-old",
+        topic_cluster="ai-roi",
+        position_summary="Measure AI adoption by how many engineers use copilots weekly.",
+        embedding=[0.1, 0.2, 0.3],
+        status="evolved",
+    )
+    db.upsert_stance(
+        stance_id="st-new",
+        topic_cluster="ai-roi",
+        position_summary="Measure AI ROI by customer outcomes, not developer output volume.",
+        embedding=[0.1, 0.2, 0.31],
+        status="active",
+    )
+    db.add_stance_edge(
+        source_stance_id="st-new",
+        target_stance_id="st-old",
+        relation="refines",
+        post_id="run-1",
+    )
+
+    stances_res = client.get("/api/stances")
+    assert stances_res.status_code == 200
+    edges = stances_res.json()["edges"]
+    assert len(edges) == 1
+    assert edges[0]["source_topic"] == "ai-roi"
+    assert "customer outcomes" in edges[0]["source_summary"]
+    assert "engineers use copilots" in edges[0]["target_summary"]
+
+    revise_res = client.post(
+        "/api/revise",
+        json={
+            "text": "# Part 4\n\nTeams doubled releases while retention stayed flat.\n",
+            "comments": [
+                {
+                    "id": "c1",
+                    "selected_text": "Teams doubled releases",
+                    "comment": "Specify quarterly launches.",
+                    "line_number": 3,
+                }
+            ],
+        },
+    )
+    assert revise_res.status_code == 200
+    body = revise_res.json()
+    assert "quarterly launches" in body["revised_text"]
+    assert len(body["applied_changes"]) == 1
+    assert body["token_cost_usd"] == 0.0005

@@ -83,7 +83,7 @@ export default function App() {
           <EditorialStudio seedDraft={seedDraft} onClearSeed={() => setSeedDraft(null)} />
         )}
         {activeTab === 'covers' && <CoverStudio />}
-        {activeTab === 'memory' && <StanceMemory />}
+        {activeTab === 'memory' && <StanceMemory onOpenInStudio={handleOpenIdeaInStudio} />}
       </main>
     </div>
   );

@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
+from meijin.editor.reviser import InlineComment, revise_draft_with_comments
 from meijin.graphs.attribution_graph import _compute_group_lift
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR
 from meijin.ingest.rss import FetchBytesFn, attach_stance_matches, fetch_feed_articles
@@ -50,6 +51,11 @@ class LintRequest(BaseModel):
 class PolishRequest(BaseModel):
     text: str
     mode: Literal["deterministic", "llm"] = "deterministic"
+
+
+class ReviseRequest(BaseModel):
+    text: str
+    comments: list[InlineComment] = Field(..., min_length=1)
 
 
 class BanPhraseRequest(BaseModel):
@@ -236,6 +242,20 @@ def create_app(
             result = polish_article_deterministic(req.text, contract)
         return result.model_dump(mode="json")
 
+    @app.post("/api/revise")
+    async def revise_draft_api(req: ReviseRequest) -> dict[str, Any]:
+        contract = load_voice_contract(contract_file)
+        try:
+            result = await revise_draft_with_comments(
+                draft_text=req.text,
+                comments=req.comments,
+                contract=contract,
+                llm_client=llm_client_factory(),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return result.model_dump(mode="json")
+
     # ------------------------------------------------------------------
     # Capture Inbox & Voice-Note Transcription
     # ------------------------------------------------------------------
@@ -348,22 +368,45 @@ def create_app(
     # ------------------------------------------------------------------
     @app.get("/api/stances")
     def get_stances_api(q: str | None = Query(default=None)) -> dict[str, Any]:
+        all_rows = db.list_stances()
+        by_id: dict[str, dict[str, Any]] = {}
+        for row in all_rows:
+            cleaned = dict(row)
+            cleaned.pop("embedding", None)
+            by_id[str(cleaned["id"])] = cleaned
+
         if q and q.strip():
             tokens = re.findall(r"[A-Za-z0-9_]+", q)
             raw_stances = (
                 db.search_stances_fts(" OR ".join(tokens), limit=50)
                 if tokens
-                else db.list_stances()
+                else all_rows
             )
         else:
-            raw_stances = db.list_stances()
+            raw_stances = all_rows
 
         stances = []
         for row in raw_stances:
             cleaned = dict(row)
             cleaned.pop("embedding", None)
             stances.append(cleaned)
-        return {"stances": stances, "edges": db.list_stance_edges()}
+
+        enriched_edges = []
+        for edge in db.list_stance_edges():
+            src = by_id.get(str(edge["source_stance_id"]), {})
+            tgt = by_id.get(str(edge["target_stance_id"]), {})
+            enriched_edges.append(
+                {
+                    **edge,
+                    "source_topic": src.get("topic_cluster", edge["source_stance_id"]),
+                    "source_summary": src.get("position_summary", ""),
+                    "source_status": src.get("status", "active"),
+                    "target_topic": tgt.get("topic_cluster", edge["target_stance_id"]),
+                    "target_summary": tgt.get("position_summary", ""),
+                    "target_status": tgt.get("status", "evolved"),
+                }
+            )
+        return {"stances": stances, "edges": enriched_edges}
 
     @app.get("/api/telemetry")
     def get_telemetry_api() -> dict[str, Any]:

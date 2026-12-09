@@ -36,6 +36,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, mode }),
     }),
+  revise: (text, comments) =>
+    request('/api/revise', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, comments }),
+    }),
   listIdeas: () => request('/api/ideas'),
   createIdea: (payload) =>
     request('/api/ideas', {
