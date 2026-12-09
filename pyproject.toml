@@ -1,0 +1,42 @@
+[project]
+name = "meijin-core"
+version = "0.1.0"
+description = "Deterministic-first voice linting, grounded compilation, stance memory, and attribution engine."
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2",
+    "typer",
+    "pyyaml",
+    "sqlite-vec",
+    "pymupdf",
+    "litellm",
+    "fastmcp",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[project.scripts]
+meijin = "meijin.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meijin"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
