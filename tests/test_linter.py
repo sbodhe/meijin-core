@@ -37,7 +37,7 @@ def test_repo_voice_contract_loads_and_matches_legacy_lexicon() -> None:
         "seamlessly",
     }
     assert set(contract.banned_phrases) == expected_15
-    assert contract.avg_sentence_words == (8.0, 22.0)
+    assert contract.avg_sentence_words == (10.0, 17.5)
     assert contract.max_paragraph_lines == 3
     assert contract.rubric_threshold == 0.8
 

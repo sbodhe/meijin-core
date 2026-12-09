@@ -97,8 +97,6 @@ async def run_stance_graph(
     if draft_run is None:
         raise ValueError(f"Draft run not found: {run_id}")
 
-    db.update_draft_run_status(run_id, "published")
-
     extracted = await extract_stances(draft_run["draft_text"], llm_client)
     stances_created: list[str] = []
     edges_created: list[dict[str, Any]] = []
@@ -142,6 +140,8 @@ async def run_stance_graph(
                 db.update_stance_status(prior_id, "evolved")
                 if prior_id not in evolved_stance_ids:
                     evolved_stance_ids.append(prior_id)
+
+    db.update_draft_run_status(run_id, "published")
 
     return PublishResult(
         run_id=run_id,

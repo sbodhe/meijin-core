@@ -20,7 +20,7 @@ def default_voice_contract() -> VoiceContract:
     """Return the default VoiceContract derived from docs/legacy_spec.md."""
     return VoiceContract(
         version="0.1",
-        avg_sentence_words=(8.0, 22.0),
+        avg_sentence_words=(10.0, 17.5),
         max_paragraph_lines=3,
         banned_patterns=[
             BannedPattern(
@@ -69,9 +69,20 @@ def default_voice_contract() -> VoiceContract:
             "seamlessly",
         ],
         structural_rules=[
-            "Write in first person as the domain expert, not as an AI assistant.",
+            (
+                "Write in first person from lived engineering and leadership experience, "
+                "not as an AI assistant."
+            ),
             "Ground every factual claim in source passages; never invent facts or metrics.",
             "Anchor every output around the stated key takeaway without drifting.",
+            (
+                "Target ~14 words/sentence by pairing crisp short assertions with "
+                "concise analytical sentences."
+            ),
+            (
+                "Use sharp, earned rhetorical questions sparingly (~1 per 15 sentences) "
+                "to challenge assumptions."
+            ),
             "Avoid rule-of-three padding and synonym cycling across technical terms.",
             "Cut setup-only sentences that carry no concrete payload.",
             "Do not add disclaimers, meta-commentary, or corporate signaling language.",

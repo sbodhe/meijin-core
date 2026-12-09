@@ -193,6 +193,7 @@ class LLMClient:
         }
         if self._completion_fn is litellm.acompletion:
             call_kwargs["response_format"] = response_model
+            call_kwargs["num_retries"] = 3
 
         response = await self._completion_fn(**call_kwargs)
 
@@ -211,7 +212,10 @@ class LLMClient:
     async def embed(self, text: str, *, model: str | None = None) -> list[float]:
         """Generate a dense float embedding vector via LiteLLM."""
         active_model = model or self.embedding_model
-        response = await self._embedding_fn(model=active_model, input=[text])
+        embed_kwargs: dict[str, Any] = {"model": active_model, "input": [text]}
+        if self._embedding_fn is litellm.aembedding:
+            embed_kwargs["num_retries"] = 3
+        response = await self._embedding_fn(**embed_kwargs)
         prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
         cost_usd = _extract_cost_usd(response)
         self.cost_tracker.prompt_tokens += prompt_tokens
