@@ -1,8 +1,13 @@
 # meijin-core
 
-Deterministic-first Python engine and local editorial studio for grounded content compilation, voice contract enforcement, stance memory, RSS idea harvesting, and post-publication attribution.
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
 
-All schemas, SQLite storage (`sqlite-vec` + `FTS5`), regex/cadence linting, RSS parsing, editorial formatting, and attribution math execute deterministically in pure Python. Every LLM, embedding, transcription, and image call is strictly isolated behind `src/meijin/llm/client.py`.
+Deterministic-first Python engine and local editorial studio for grounded content compilation, voice contract enforcement, longitudinal stance memory, RSS idea harvesting, and post-publication attribution.
+
+All schemas, SQLite storage (`sqlite-vec` + `FTS5`), regex/cadence linting, RSS parsing, editorial formatting, and attribution math execute deterministically in pure Python. Every LLM, embedding, transcription, and image call is strictly isolated behind [`src/meijin/llm/client.py`](src/meijin/llm/client.py) with structured Pydantic outputs, cumulative USD tracking, and automatic `503`/`429` model failover.
+
+For deep system invariants, schema details, and failure-mode mitigations, see [docs/architecture.md](docs/architecture.md).
 
 ## Architecture
 
@@ -12,7 +17,7 @@ flowchart LR
     RSS["RSS / Atom Feeds"] --> Harvester["ingest/rss.py (FTS5 Stance Overlap)"]
     Parse --> Extract["Graph A: EXTRACT (fast_model)"]
     Extract --> StanceCheck["STANCE_CHECK (sqlite-vec)"]
-    StanceCheck --> Draft["DRAFT (frontier_model)"]
+    StanceCheck --> Draft["DRAFT (frontier_model + failover)"]
     Draft --> Lint["LINT (voice_linter.py, 0 LLM calls)"]
     Lint -->|"violations > 0"| Retry["RETRY_GATE (max_retries=3)"]
     Lint -->|"violations == 0"| Critic["CRITIC_AND_VERIFY (parallel)"]
@@ -30,22 +35,34 @@ flowchart LR
 
     DB --> MCP["FastMCP Server (query_stances, get_voice_contract, lint_draft)"]
     DB --> StudioAPI["Local FastAPI Bridge (meijin studio)"]
-    StudioAPI --> StudioUI["Meijin Studio UI (Inbox, Inspiration Radar, Live Editor, Cover Studio)"]
+    StudioAPI --> StudioUI["Meijin Studio UI (Inbox, Radar, Inline-Comment Editor, Covers, Community, Stances)"]
     Contract["voice_contract.yaml"] --> Lint
     Contract --> MCP
     Contract --> StudioAPI
 ```
 
+## Key Capabilities
+
+- **Deterministic Voice Gate (`src/meijin/linters/voice_linter.py`):** Sub-millisecond checks for sentence cadence bounds, paragraph line limits, banned buzzwords, em dashes, contrastive pivots, filler openers, and AI cliches with zero LLM calls.
+- **Grounded Compilation & Stance Memory (`compile_graph.py`, `stance_graph.py`):** Extracts verbatim `AtomicClaim` evidence with exact character offsets, caps retries at 3, and tracks how published positions evolve (`supports`, `refines`, `contradicts`) in SQLite `sqlite-vec` + `FTS5`.
+- **Meijin Studio (`meijin studio` -> `http://127.0.0.1:8420`):**
+  - **Editorial Studio:** Live zero-LLM voice linting, Word-style highlighted inline AI review comments (`src/meijin/editor/reviser.py`) with local version undo, pull-quote preview, cover embedding, and Substack-scaled HTML export.
+  - **Capture Inbox & Inspiration Radar:** Voice-note transcription, RSS/Atom feed reader with live FTS5 stance-overlap alerts, and Kanban article bank.
+  - **Cover Studio:** Reference-guided cover generation across 5 palettes and 6 non-desk scene archetypes with 1-click draft embedding, clipboard image copy, and download.
+  - **Community & Relationship Hub:** Local-first tracker for recurring community share rituals, peer writer touchpoints, and voice-checked copy-paste blurbs (strictly manual, zero automated scraping or DM sending).
+  - **Stances & Attribution Observatory:** Readable before/after Stance Evolution cards, FTS5 belief search, and rolling lift tables by hook pattern and content pillar.
+
 ## Eval Benchmark Table
 
-Automated suite across 10 real-world inputs (`evals/datasets/inputs/`) and 2 distinct `VoiceContract` profiles (`evals/datasets/contracts/`) generated with `uv run meijin eval --dataset evals/datasets/ --mode mock`:
+### 1. Deterministic CI Eval Suite (Mock Mode, 0 Network Calls)
+10 real-world inputs (`evals/datasets/inputs/`) x 2 distinct `VoiceContract` profiles (`evals/datasets/contracts/`) generated with `uv run meijin eval --dataset evals/datasets/ --mode mock`:
 
 | Voice Profile | Cases | Grounding Precision (%) | Deterministic Linter First-Pass Rate (%) | Final Pass Rate (%) | Avg Retries | Avg Cost per Artifact ($) |
 |---|---:|---:|---:|---:|---:|---:|
 | analytical_engineer | 10 | 100.0% | 60.0% | 100.0% | 0.40 | $0.0050 |
 | direct_operator | 10 | 100.0% | 60.0% | 100.0% | 0.40 | $0.0050 |
 
-Verified live Gemini production runs (using `.env` with `GEMINI_API_KEY`):
+### 2. Verified Live Production Runs (Gemini API)
 - **Graph A live compile (`gemini-3.5-flash-lite` + `gemini-3.5-flash`):** 6/6 verbatim claims verified with exact character offsets (100% grounding precision), 0 deterministic lint violations, `critic_score = 0.85`, `retries = 0`, cost `$0.0236`.
 - **Graph B live stance seeding (17 essays, 20,900+ words, `gemini-embedding-001` 3,072-dim):** 44 atomic stances extracted and embedded in `.meijin/store.db` for `$0.0766` total; cosine calibration at `0.80` surfaced 5 `refines` stance-evolution edges.
 
@@ -84,15 +101,14 @@ uv run meijin sync-metrics path/to/metrics.csv
 # 8. Generate a style-matched editorial cover across 5 palettes and 6 scene archetypes
 uv run meijin image path/to/draft.md --palette indigo --archetype nautical_map
 
-# 9. Launch Meijin Studio locally (Inbox, Inspiration Radar, Live Editor, Cover Studio, Stances)
+# 9. Launch Meijin Studio locally (http://127.0.0.1:8420)
 uv run meijin studio
-# Open http://127.0.0.1:8420 (Windows one-click launcher: ./start-studio.ps1)
 
 # 10. Start the FastMCP stdio server (query_stances, get_voice_contract, lint_draft)
 uv run python -m meijin.mcp_server
 ```
 
-Verify locally with zero network or LLM calls:
+Verify locally with zero network or LLM calls (78 unit tests across 16 test modules):
 
 ```bash
 uv run ruff check .
@@ -103,11 +119,16 @@ uv run pytest
 
 - **Local-first SQLite (`sqlite-vec` + `FTS5`) over Postgres/Docker:** Single-file storage at `.meijin/store.db` delivers sub-20ms hybrid lexical and vector retrieval with zero container overhead and trivial file-copy backups. Trade-off: single-writer locking makes this unsuitable for multi-tenant SaaS concurrency without swapping the storage backend later.
 - **Deterministic pre-linting before LLM critics:** `voice_linter.py` catches em dashes (without breaking numeric en-dash ranges like `2024-2026`), banned buzzwords, contrastive pivots, `"nobody ..."` cliches, filler openers, paragraph overflow, and sentence cadence drift in under 1ms, bypassing LLM critics when deterministic rules fail. Trade-off: regex checks cannot judge rhetorical subtlety, which stays with the bounded LLM rubric critic.
-- **Strict LLM isolation behind `src/meijin/llm/client.py`:** No other module imports `litellm` or calls external AI HTTP endpoints. Per-node model routing, `litellm.drop_params = True`, native structured `response_format`, transient retry handling, and cumulative USD tracking live in one mockable boundary.
+- **Strict LLM isolation behind `src/meijin/llm/client.py`:** No other module imports `litellm` or calls external AI HTTP endpoints. Per-node model routing, `litellm.drop_params = True`, native structured `response_format`, automatic failover across `MEIJIN_FALLBACK_MODELS` on transient `503`/`429` spikes, and cumulative USD tracking live in one mockable boundary.
 - **Real production lessons engineered into the codebase:**
   - *Thinking-model token truncation:* Reasoning models share `max_tokens` between thinking tokens and JSON output; raising structured call budgets to `4096-8192` with native `response_format` prevented mid-string JSON truncation.
-  - *Heading skew in cadence metrics:* Markdown `#` / `##` headings and `***` breaks initially pulled down average sentence word counts until excluded from `_extract_sentences`.
+  - *Transient endpoint spikes:* Automatic failover across `frontier -> fast -> fallback` models prevents demand-spike `503` failures from interrupting live inline editorial revisions.
+  - *Structural Markdown skew in cadence metrics:* `#` headings, `***` breaks, and embedded `![cover](...)` image lines initially pulled down average sentence word counts until excluded from `_extract_sentences`.
   - *Embedding threshold calibration:* High-dimensional `gemini-embedding-001` (3,072-dim) clusters semantically evolving essays around `0.80-0.84` cosine similarity rather than `0.85+`, making `similarity_threshold` configurable per embedding model.
   - *Safe section dividers:* Using `***` instead of `---` renders clean `<hr>` breaks in Substack without false-triggering the `--` em-dash lint rule.
-- **CSV telemetry import over live OAuth scraping:** Importing a standard metrics CSV keeps attribution math (`signal_score = (saves * 3 + substantive_comments * 2 + profile_visits) / max(impressions, 1)`) reproducible and immune to breaking platform DOM changes.
+- **CSV telemetry import and manual community sharing over OAuth scraping:** Importing standard metrics CSVs and keeping community sharing strictly copy-paste human-in-the-loop keeps attribution math reproducible and fully compliant with platform terms.
 - **Narrow 3-tool FastMCP surface:** Exposing only deterministic read and lint tools (`query_stances`, `get_voice_contract`, `lint_draft`) minimizes schema token overhead during IDE agent sessions while stateful generation stays behind explicit CLI/Studio actions.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

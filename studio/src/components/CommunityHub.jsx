@@ -432,7 +432,7 @@ export default function CommunityHub() {
                 type="url"
                 value={postUrl}
                 onChange={(e) => setPostUrl(e.target.value)}
-                placeholder="https://aifromthetrenches.substack.com/p/..."
+                placeholder="https://yourpublication.substack.com/p/..."
                 className="w-full bg-[var(--color-parchment)]/60 border border-[var(--color-border)] rounded-lg px-3 py-2 text-xs"
               />
             </div>

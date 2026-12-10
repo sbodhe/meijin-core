@@ -90,7 +90,16 @@ def _is_highlight_candidate(block: str) -> bool:
     stripped = block.strip()
     if not stripped or _ALREADY_STYLED_RE.match(stripped) or stripped == "***":
         return False
-    if stripped.lower().startswith(("hit reply", "thanks for reading", "shraddha")):
+    if stripped.lower().startswith(
+        (
+            "hit reply",
+            "thanks for reading",
+            "thank you for reading",
+            "subscribe",
+            "best,",
+            "warmly,",
+        )
+    ):
         return False
     # Single sentence between 6 and 16 words ending with terminal punctuation.
     if not stripped.endswith((".", "?")):
