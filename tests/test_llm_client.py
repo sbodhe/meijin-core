@@ -65,3 +65,40 @@ def test_llm_client_routes_models_and_accumulates_cost() -> None:
     assert client.cost_tracker.completion_tokens == 60
     assert client.cost_tracker.total_tokens == 300
     assert client.cost_tracker.total_cost_usd == 0.005
+
+
+def test_llm_client_fails_over_on_truncated_json_output() -> None:
+    attempted: list[str] = []
+
+    async def flaky_json(**kwargs: Any) -> dict[str, Any]:
+        model = str(kwargs["model"])
+        attempted.append(model)
+        if model == "test/frontier-model":
+            # Simulate thinking-model truncation mid-string
+            return {
+                "choices": [{"message": {"content": '{"title": "Truncated...'}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 200, "total_tokens": 300},
+                "cost_usd": 0.001,
+            }
+        return {
+            "choices": [{"message": {"content": '{"title": "Recovered", "score": 0.88}'}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130},
+            "cost_usd": 0.0004,
+        }
+
+    client = LLMClient(
+        fast_model="test/fast-model",
+        frontier_model="test/frontier-model",
+        completion_fn=flaky_json,
+    )
+    out = asyncio.run(
+        client.complete_structured(
+            tier="frontier",
+            system_prompt="Draft output.",
+            user_prompt="Input",
+            response_model=SampleOutput,
+        )
+    )
+    assert attempted == ["test/frontier-model", "test/fast-model"]
+    assert out.title == "Recovered"
+    assert client.last_model_used == "test/fast-model"

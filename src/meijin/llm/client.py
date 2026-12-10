@@ -14,7 +14,7 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 import httpx  # noqa: E402
 import litellm  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
-from pydantic import BaseModel, Field  # noqa: E402
+from pydantic import BaseModel, Field, ValidationError  # noqa: E402
 
 litellm.drop_params = True
 
@@ -29,7 +29,7 @@ DEFAULT_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
 GEMINI_DEFAULT_FALLBACKS = (
     "gemini/gemini-3.5-flash-lite",
     "gemini/gemini-3.1-flash-lite",
-    "gemini/gemini-2.5-flash",
+    "gemini/gemini-3-flash-preview",
 )
 
 
@@ -245,7 +245,6 @@ class LLMClient:
             f"{schema_json}"
         )
 
-        response: Any = None
         last_exc: Exception | None = None
         for idx, model in enumerate(candidates):
             call_kwargs: dict[str, Any] = {
@@ -264,7 +263,26 @@ class LLMClient:
             try:
                 response = await self._completion_fn(**call_kwargs)
                 self.last_model_used = model
-                break
+
+                prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
+                cost_usd = _extract_cost_usd(response)
+                self.cost_tracker.prompt_tokens += prompt_tokens
+                self.cost_tracker.completion_tokens += completion_tokens
+                self.cost_tracker.total_tokens += total_tokens
+                self.cost_tracker.total_cost_usd = round(
+                    self.cost_tracker.total_cost_usd + cost_usd, 8
+                )
+                self.cost_tracker.call_count += 1
+
+                raw_text = _extract_response_text(response)
+                json_text = extract_json_payload(raw_text)
+                return response_model.model_validate_json(json_text)
+            except ValidationError as exc:
+                last_exc = exc
+                has_next = idx + 1 < len(candidates)
+                if has_next and "json_invalid" in str(exc):
+                    continue
+                raise
             except Exception as exc:
                 last_exc = exc
                 has_next = idx + 1 < len(candidates)
@@ -272,20 +290,9 @@ class LLMClient:
                     continue
                 raise
 
-        if response is None and last_exc is not None:
+        if last_exc is not None:
             raise last_exc
-
-        prompt_tokens, completion_tokens, total_tokens = _extract_usage(response)
-        cost_usd = _extract_cost_usd(response)
-        self.cost_tracker.prompt_tokens += prompt_tokens
-        self.cost_tracker.completion_tokens += completion_tokens
-        self.cost_tracker.total_tokens += total_tokens
-        self.cost_tracker.total_cost_usd = round(self.cost_tracker.total_cost_usd + cost_usd, 8)
-        self.cost_tracker.call_count += 1
-
-        raw_text = _extract_response_text(response)
-        json_text = extract_json_payload(raw_text)
-        return response_model.model_validate_json(json_text)
+        raise RuntimeError("No candidate models configured for LLMClient.")
 
     async def embed(self, text: str, *, model: str | None = None) -> list[float]:
         """Generate a dense float embedding vector via LiteLLM."""
