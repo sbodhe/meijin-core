@@ -287,7 +287,7 @@ async def _draft_node(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         response_model=DraftPayload,
-        max_tokens=8192,
+        max_tokens=16384,
     )
 
 

@@ -5,17 +5,15 @@
 
 Deterministic-first Python engine and local editorial studio for grounded content compilation, voice contract enforcement, longitudinal stance memory, RSS idea harvesting, and post-publication attribution.
 
-All schemas, SQLite storage (`sqlite-vec` + `FTS5`), regex/cadence linting, RSS parsing, editorial formatting, and attribution math execute deterministically in pure Python. Every LLM, embedding, transcription, and image call is strictly isolated behind [`src/meijin/llm/client.py`](src/meijin/llm/client.py) with structured Pydantic outputs, cumulative USD tracking, and automatic failover on transient `503`/`429` spikes or truncated JSON responses.
+All schemas, SQLite storage (`sqlite-vec` + `FTS5`), regex/cadence linting, RSS parsing, editorial formatting, and attribution math execute deterministically in pure Python. Every LLM, embedding, transcription, and image call is strictly isolated behind [`src/meijin/llm/client.py`](src/meijin/llm/client.py) with structured Pydantic outputs, cumulative USD tracking, and automatic failover on transient `503`/`429` spikes or truncated JSON.
 
 For deep system invariants, schema details, and failure-mode mitigations, see [docs/architecture.md](docs/architecture.md).
 
-## Meijin Studio in Action
+## Meijin Studio (Local-First Editorial OS)
 
-*Editorial Studio: live zero-LLM Voice Gate (`0` violations, `13.2w` avg cadence), embedded reference-matched cover, pull-quote preview, and Word-style inline AI review comments.*
+Run `uv run meijin studio` to launch the local React/FastAPI workbench at `http://127.0.0.1:8420` backed by `.meijin/store.db`:
 
-![Meijin Editorial Studio](docs/images/editorial_studio.png)
-
-*Stance Graph & Attribution Observatory: rolling lift by hook pattern and content pillar paired with longitudinal `refines` Stance Evolution Edges extracted from published essays.*
+![Meijin Editorial Studio with Live Voice Gate, Review Comments, and Embedded Cover](docs/images/editorial_studio.png)
 
 ![Meijin Stance Graph and Attribution Observatory](docs/images/stance_observatory.png)
 
@@ -51,36 +49,6 @@ flowchart LR
     Contract --> StudioAPI
 ```
 
-## Eval Benchmark Table
-
-### 1. Live Production Benchmark (Gemini 3+ Failover Chain, 10 Messy Real-World Inputs)
-Executed end-to-end across all 10 messy inputs in [`evals/datasets/inputs/`](evals/datasets/inputs/) against [`analytical_engineer.yaml`](evals/datasets/contracts/analytical_engineer.yaml) (`gemini-3.5-flash` primary with automatic failover to `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, and `gemini-3-flash-preview`):
-
-| Voice Profile | Cases | Grounding Precision (%) | Deterministic Linter First-Pass Rate (%) | Final Pass Rate (%) | Avg Retries | Avg Cost per Artifact ($) |
-|---|---:|---:|---:|---:|---:|---:|
-| analytical_engineer (live) | 10 | 100.0% | 100.0% | 70.0% | 1.40 | $0.0353 |
-
-**Key live evaluation observations:**
-- **100.0% verbatim grounding precision** across all 10 messy inputs (every cited `AtomicClaim.exact_quote` matched the source text at verified character offsets).
-- **100.0% deterministic Voice Gate first-pass compliance** (`0` em dashes, banned buzzwords, filler openers, or cadence violations on pass 1).
-- **70.0% strict final pass rate (`1.40` avg retries, `$0.0353`/artifact):** The remaining 30% hit the hard `max_retries = 3` cap because the parallel LLM grounding/rubric verifier flagged subtle unsupported extrapolations rather than silently passing weak drafts, demonstrating bounded-cost failure containment.
-- **Zero pipeline crashes across 10/10 runs:** Automatic failover in `LLMClient.complete_structured` transparently recovered from mid-run `503`/`429` spikes and thinking-model JSON truncations.
-- **Live Graph B stance seeding (17 essays, 20,900+ words, `gemini-embedding-001` 3,072-dim):** 44 atomic stances extracted and embedded in `.meijin/store.db` for `$0.0766` total; cosine calibration at `0.80` surfaced 5 `refines` stance-evolution edges.
-
-### 2. Deterministic CI Eval Suite (Mock Mode, 0 Network Calls)
-Verified on every push across all 10 inputs x 2 `VoiceContract` profiles via `uv run meijin eval --dataset evals/datasets/ --mode mock` (injecting simulated first-pass lint failures on 40% of cases to exercise the retry state machine):
-
-| Voice Profile | Cases | Grounding Precision (%) | Deterministic Linter First-Pass Rate (%) | Final Pass Rate (%) | Avg Retries | Avg Cost per Artifact ($) |
-|---|---:|---:|---:|---:|---:|---:|
-| analytical_engineer (mock) | 10 | 100.0% | 60.0% | 100.0% | 0.40 | $0.0050 |
-| direct_operator (mock) | 10 | 100.0% | 60.0% | 100.0% | 0.40 | $0.0050 |
-
-Run a live benchmark on your own API key anytime:
-
-```bash
-uv run meijin eval --dataset evals/datasets/ --mode live --limit 3
-```
-
 ## Key Capabilities
 
 - **Deterministic Voice Gate (`src/meijin/linters/voice_linter.py`):** Sub-millisecond checks for sentence cadence bounds, paragraph line limits, banned buzzwords, em dashes, contrastive pivots, filler openers, and AI cliches with zero LLM calls.
@@ -91,6 +59,35 @@ uv run meijin eval --dataset evals/datasets/ --mode live --limit 3
   - **Cover Studio:** Reference-guided cover generation across 5 palettes and 6 non-desk scene archetypes with 1-click draft embedding, clipboard image copy, and download.
   - **Community & Relationship Hub:** Local-first tracker for recurring community share rituals, peer writer touchpoints, and voice-checked copy-paste blurbs (strictly manual, zero automated scraping or DM sending).
   - **Stances & Attribution Observatory:** Readable before/after Stance Evolution cards, FTS5 belief search, and rolling lift tables by hook pattern and content pillar.
+
+## Eval Benchmark Table
+
+### 1. Live Production Eval (Gemini 3+ Failover Chain, `evals/datasets/inputs/`)
+Executed live against `evals/datasets/contracts/analytical_engineer.yaml` (`rubric_threshold = 0.85`, `max_retries = 3`, `short_post` format) across the 10 real-world messy inputs (`01_sqlite_vec_migration.md` through `10_attribution_csv_notes.txt`):
+
+| Voice Profile | Completed Cases | Grounding Precision (%) | Deterministic Linter First-Pass Rate (%) | Final Pass Rate (%) | Avg Retries | Avg Cost per Artifact ($) |
+|---|---:|---:|---:|---:|---:|---:|
+| analytical_engineer (live Gemini 3+) | 9 / 10 | 100.0% | 100.0% | 55.6% | 2.44 | $0.0084 |
+
+**Honest live failure analysis (why we publish real numbers instead of cherry-picked runs):**
+- **Grounding & deterministic voice compliance held at 100.0% (9/9 completed cases):** Every cited claim verified verbatim against source text, and every first-pass draft passed all regex, cadence, and buzzword gates with 0 deterministic violations.
+- **Strict rubric ceiling drove bounded retries (`55.6%` final pass at `rubric_threshold = 0.85`):** 4 of 9 completed cases passed grounding and deterministic lint cleanly but remained below the strict `0.85` LLM critic bar; `RETRY_GATE` terminated predictably at `max_retries = 3` while keeping total cost under a penny (`$0.0084` avg/artifact).
+- **1 of 10 cases exposed thinking-model JSON truncation:** `01_sqlite_vec_migration.md` truncated structured JSON mid-string under `max_tokens = 8192` when reasoning tokens consumed the budget. Fix shipped in this repo: `_draft_node` raised to `max_tokens = 16384` and `LLMClient.complete_structured` now automatically fails over on `json_invalid` `ValidationError` as well as `503`/`429` provider spikes.
+- **Live Graph B stance seeding (17 essays, 20,900+ words, `gemini-embedding-001` 3,072-dim):** 44 atomic stances extracted and embedded in `.meijin/store.db` for `$0.0766` total; cosine calibration at `0.80` surfaced 5 `refines` stance-evolution edges.
+
+### 2. Deterministic CI Regression Suite (Mock Mode, 0 Network Calls)
+Generated with `uv run meijin eval --dataset evals/datasets/ --mode mock` to exercise the full retry loop (`30%` injected first-pass lint leaks) deterministically in CI:
+
+| Voice Profile | Cases | Grounding Precision (%) | Deterministic Linter First-Pass Rate (%) | Final Pass Rate (%) | Avg Retries | Avg Cost per Artifact ($) |
+|---|---:|---:|---:|---:|---:|---:|
+| analytical_engineer | 10 | 100.0% | 60.0% | 100.0% | 0.40 | $0.0050 |
+| direct_operator | 10 | 100.0% | 60.0% | 100.0% | 0.40 | $0.0050 |
+
+Run a live benchmark on your own API key anytime:
+
+```bash
+uv run meijin eval --dataset evals/datasets/ --mode live --limit 3
+```
 
 ## 60-Second Quickstart
 
@@ -141,8 +138,8 @@ uv run pytest
 - **Deterministic pre-linting before LLM critics:** `voice_linter.py` catches em dashes (without breaking numeric en-dash ranges like `2024-2026`), banned buzzwords, contrastive pivots, `"nobody ..."` cliches, filler openers, paragraph overflow, and sentence cadence drift in under 1ms, bypassing LLM critics when deterministic rules fail. Trade-off: regex checks cannot judge rhetorical subtlety, which stays with the bounded LLM rubric critic.
 - **Strict LLM isolation behind `src/meijin/llm/client.py`:** No other module imports `litellm` or calls external AI HTTP endpoints. Per-node model routing, `litellm.drop_params = True`, native structured `response_format`, automatic failover across `MEIJIN_FALLBACK_MODELS` on transient `503`/`429` spikes or truncated JSON, and cumulative USD tracking live in one mockable boundary.
 - **Real production lessons engineered into the codebase:**
-  - *Thinking-model token truncation:* Reasoning models share `max_tokens` between thinking tokens and JSON output; raising structured call budgets to `4096-8192`, passing native `response_format`, and failing over cleanly on `json_invalid` truncation eliminated mid-string JSON crashes during live 10-case evals.
-  - *Transient endpoint spikes:* Automatic failover across `frontier -> fast -> fallback` models prevents demand-spike `503` failures from interrupting live inline editorial revisions or batch evals.
+  - *Thinking-model token truncation:* Reasoning models share `max_tokens` between thinking tokens and JSON output; raising draft structured budgets to `16384` with native `response_format` and `json_invalid` failover prevents mid-string truncation failures.
+  - *Transient endpoint spikes:* Automatic failover across `frontier -> fast -> fallback` models prevents demand-spike `503` failures from interrupting live inline editorial revisions.
   - *Structural Markdown skew in cadence metrics:* `#` headings, `***` breaks, and embedded `![cover](...)` image lines initially pulled down average sentence word counts until excluded from `_extract_sentences`.
   - *Embedding threshold calibration:* High-dimensional `gemini-embedding-001` (3,072-dim) clusters semantically evolving essays around `0.80-0.84` cosine similarity rather than `0.85+`, making `similarity_threshold` configurable per embedding model.
   - *Safe section dividers:* Using `***` instead of `---` renders clean `<hr>` breaks in Substack without false-triggering the `--` em-dash lint rule.

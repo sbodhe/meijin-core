@@ -54,7 +54,7 @@
 
 | Failure Mode | Observed Cause | Mitigation in Code |
 |---|---|---|
-| Truncated structured JSON | Reasoning/thinking models share `max_tokens` between internal thinking and output | Structured calls allocate `4096-8192` tokens, pass native `response_format`, use brace-balanced JSON extraction, and automatically fail over to the next candidate model on `json_invalid` truncation |
+| Truncated structured JSON | Reasoning/thinking models share `max_tokens` between internal thinking and output | Structured calls allocate `4096-16384` tokens, pass native `response_format`, use brace-balanced JSON extraction, and automatically fail over to the next candidate model on `json_invalid` truncation |
 | Provider `503` / `429` spikes | Demand spikes or free-tier quota saturation on a single model endpoint | `LLMClient.complete_structured` fails over automatically across `frontier -> fast -> MEIJIN_FALLBACK_MODELS` |
 | Stance status corruption on transient failure | Marking a draft `published` before stance extraction succeeds | `stance_graph.py` defers `update_draft_run_status(run_id, "published")` until all stance writes succeed |
 | False cadence or lint alerts on Markdown syntax | `#` headings, `***` breaks, and `![cover](...)` image lines skew word averages | `_extract_sentences` and pattern/phrase checks explicitly exclude structural Markdown syntax |
