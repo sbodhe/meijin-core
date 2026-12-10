@@ -98,6 +98,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getCommunities: () => request('/api/communities'),
+  saveAuthorBio: (author_bio) =>
+    request('/api/settings/author-bio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ author_bio }),
+    }),
+  getInspirationPicks: () => request('/api/communities/inspiration-picks'),
   createCommunity: (payload) =>
     request('/api/communities', {
       method: 'POST',

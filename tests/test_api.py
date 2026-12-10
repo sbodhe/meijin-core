@@ -313,3 +313,50 @@ def test_studio_api_community_and_relationships(tmp_path: Path) -> None:
 
     assert client.delete(f"/api/relationships/{rel_id}").status_code == 200
     assert client.delete(f"/api/communities/{comm_id}").status_code == 200
+
+
+def test_studio_api_author_bio_and_auto_inspiration_picks(tmp_path: Path) -> None:
+    client = _make_test_app(tmp_path)
+
+    bio_res = client.put(
+        "/api/settings/author-bio",
+        json={"author_bio": "I am an applied AI leader writing about production systems."},
+    )
+    assert bio_res.status_code == 200
+    assert "applied AI leader" in bio_res.json()["author_bio"]
+
+    client.post(
+        "/api/feeds",
+        json={"title": "Code Like A Girl", "url": "https://codelikeagirl.substack.com/feed"},
+    )
+    client.put(
+        "/api/drafts/part4.md",
+        json={"content": "# When Output Is Cheap\n\n> Old metrics stop working.\n"},
+    )
+    comm = client.post(
+        "/api/communities",
+        json={
+            "name": "Code Like A Girl Chat",
+            "ritual_name": "Rise Together Thursday",
+            "cadence_day": "Thursday",
+        },
+    ).json()
+
+    picks = client.get("/api/communities/inspiration-picks")
+    assert picks.status_code == 200
+    assert len(picks.json()) == 1
+
+    blurb = client.post(
+        "/api/communities/draft-blurb",
+        json={
+            "community_id": comm["id"],
+            "draft_filename": "part4.md",
+            "include_inspiration": True,
+            "mode": "deterministic",
+        },
+    )
+    assert blurb.status_code == 200
+    body = blurb.json()
+    assert "applied AI leader" in body["blurb_text"]
+    assert "SQLite Vector Benchmarks" in body["blurb_text"]
+    assert body["inspiration_used"]["title"] == "SQLite Vector Benchmarks"

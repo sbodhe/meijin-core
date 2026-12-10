@@ -3,6 +3,7 @@
 from meijin.editor.community_blurb import (
     CommunityBlurbPayload,
     CommunityBlurbResult,
+    InspirationPiece,
     build_community_blurb_deterministic,
     build_community_blurb_llm,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "CommunityBlurbPayload",
     "CommunityBlurbResult",
     "InlineComment",
+    "InspirationPiece",
     "PolishResult",
     "PolishedArticlePayload",
     "RevisedDraftPayload",

@@ -49,11 +49,17 @@ function formatDate(iso) {
 export default function CommunityHub() {
   const [hub, setHub] = useState({
     today_weekday: '',
+    author_bio: '',
     communities: [],
     relationships: [],
     logs: [],
   });
+  const [authorBio, setAuthorBio] = useState('');
+  const [savingBio, setSavingBio] = useState(false);
   const [drafts, setDrafts] = useState([]);
+  const [inspirationPicks, setInspirationPicks] = useState([]);
+  const [selectedInspirationIdx, setSelectedInspirationIdx] = useState(0);
+  const [includeInspiration, setIncludeInspiration] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -97,9 +103,21 @@ export default function CommunityHub() {
   async function refresh() {
     const [data, draftList] = await Promise.all([api.getCommunities(), api.listDrafts()]);
     setHub(data);
+    setAuthorBio(data.author_bio || '');
     setDrafts(draftList);
     if (!selectedDraft && draftList[0]) {
       setSelectedDraft(draftList[0].filename);
+    }
+  }
+
+  async function handleSaveBio(e) {
+    e.preventDefault();
+    setSavingBio(true);
+    try {
+      await api.saveAuthorBio(authorBio);
+      flash('Saved reusable bio blurb for all future community posts.');
+    } finally {
+      setSavingBio(false);
     }
   }
 
@@ -145,11 +163,21 @@ export default function CommunityHub() {
       setSelectedDraft(targetDraft);
       setBlurbBusy(true);
       try {
+        let picks = inspirationPicks;
+        if (picks.length === 0) {
+          picks = await api.getInspirationPicks().catch(() => []);
+          setInspirationPicks(picks);
+          setSelectedInspirationIdx(0);
+        }
+        const chosenInspiration = includeInspiration ? picks[0] || null : null;
         const res = await api.draftCommunityBlurb({
           community_id: community.id,
           draft_filename: targetDraft,
           post_url: postUrl,
           angle_hint: '',
+          author_bio: authorBio,
+          include_inspiration: includeInspiration,
+          inspiration: chosenInspiration,
           mode: 'deterministic',
         });
         setBlurbText(res.blurb_text);
@@ -161,16 +189,23 @@ export default function CommunityHub() {
     }
   }
 
-  async function generateBlurb(mode) {
+  async function generateBlurb(mode, overrideInspirationIdx = null, overrideInclude = null) {
     if (!blurbTarget || !selectedDraft) return;
     setBlurbBusy(true);
     setError('');
+    const useInsp = overrideInclude !== null ? overrideInclude : includeInspiration;
+    const inspIdx =
+      overrideInspirationIdx !== null ? overrideInspirationIdx : selectedInspirationIdx;
+    const chosenInspiration = useInsp ? inspirationPicks[inspIdx] || null : null;
     try {
       const res = await api.draftCommunityBlurb({
         community_id: blurbTarget.id,
         draft_filename: selectedDraft,
         post_url: postUrl,
         angle_hint: angleHint,
+        author_bio: authorBio,
+        include_inspiration: useInsp,
+        inspiration: chosenInspiration,
         mode,
       });
       setBlurbText(res.blurb_text);
@@ -450,6 +485,62 @@ export default function CommunityHub() {
             </div>
           </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-[var(--color-ink-muted)]">
+                  Auto-Picked Inspiration Piece (Woman-Authored RSS)
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeInspiration}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setIncludeInspiration(next);
+                      generateBlurb('deterministic', selectedInspirationIdx, next);
+                    }}
+                  />
+                  Include shoutout
+                </label>
+              </div>
+              <select
+                disabled={!includeInspiration || inspirationPicks.length === 0}
+                value={selectedInspirationIdx}
+                onChange={(e) => {
+                  const nextIdx = Number(e.target.value);
+                  setSelectedInspirationIdx(nextIdx);
+                  generateBlurb('deterministic', nextIdx, includeInspiration);
+                }}
+                className="w-full bg-[var(--color-parchment)]/60 border border-[var(--color-border)] rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+              >
+                {inspirationPicks.length === 0 ? (
+                  <option value={0}>No inspiration feeds loaded yet</option>
+                ) : (
+                  inspirationPicks.map((item, idx) => (
+                    <option key={`${item.url}-${idx}`} value={idx}>
+                      {item.title}
+                      {item.author ? ` — ${item.author}` : ''} ({item.publication})
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--color-ink-muted)] mb-1">
+                Your Saved Bio Blurb (included automatically)
+              </label>
+              <input
+                type="text"
+                value={authorBio}
+                onChange={(e) => setAuthorBio(e.target.value)}
+                onBlur={() => api.saveAuthorBio(authorBio).catch(() => {})}
+                placeholder="One-sentence intro about you and your publication..."
+                className="w-full bg-[var(--color-parchment)]/60 border border-[var(--color-border)] rounded-lg px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -457,7 +548,7 @@ export default function CommunityHub() {
               onClick={() => generateBlurb('deterministic')}
               className="px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-parchment)]/60 text-xs font-medium cursor-pointer"
             >
-              Instant Template (0 LLM)
+              Instant 3-Part Assembly (0 LLM)
             </button>
             <button
               type="button"
@@ -470,7 +561,7 @@ export default function CommunityHub() {
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              Tailor with AI (Voice-Checked)
+              Weave Smoothly with AI (Voice-Checked)
             </button>
           </div>
 
@@ -527,6 +618,30 @@ export default function CommunityHub() {
           </div>
         </div>
       )}
+
+      {/* Reusable Bio Blurb Bar */}
+      <form
+        onSubmit={handleSaveBio}
+        className="bg-[var(--color-paper)] border border-[var(--color-border)] rounded-2xl p-4 flex flex-wrap items-center gap-3"
+      >
+        <div className="text-xs uppercase tracking-[0.14em] font-semibold text-[var(--color-ink-muted)] shrink-0">
+          My Reusable Bio
+        </div>
+        <input
+          type="text"
+          value={authorBio}
+          onChange={(e) => setAuthorBio(e.target.value)}
+          placeholder="Short 1-sentence intro automatically included in every community share post..."
+          className="flex-1 min-w-[260px] bg-[var(--color-parchment)]/50 border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-xs"
+        />
+        <button
+          type="submit"
+          disabled={savingBio}
+          className="px-3 py-1.5 rounded-lg bg-[var(--color-ink)] text-[var(--color-paper)] text-xs font-medium cursor-pointer disabled:opacity-50"
+        >
+          {savingBio ? 'Saving...' : 'Save Bio'}
+        </button>
+      </form>
 
       {/* Communities Grid */}
       <section className="space-y-3">

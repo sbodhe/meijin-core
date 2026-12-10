@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from meijin.editor.community_blurb import (
+    InspirationPiece,
     build_community_blurb_deterministic,
     build_community_blurb_llm,
 )
@@ -145,7 +146,14 @@ class CommunityBlurbRequest(BaseModel):
     draft_filename: str = Field(..., min_length=1)
     post_url: str = ""
     angle_hint: str = ""
+    author_bio: str | None = None
+    include_inspiration: bool = True
+    inspiration: InspirationPiece | None = None
     mode: Literal["deterministic", "llm"] = "deterministic"
+
+
+class AuthorBioRequest(BaseModel):
+    author_bio: str = ""
 
 
 def _validate_filename(filename: str) -> str:
@@ -623,14 +631,71 @@ def create_app(
     # ------------------------------------------------------------------
     # Community Networking & Relationship Hub (local-first, manual share)
     # ------------------------------------------------------------------
+    async def _fetch_inspiration_picks(limit: int = 8) -> list[InspirationPiece]:
+        feeds = db.list_feeds()
+        women_markers = ("girl", "women", "woman", "she ", "shewrites", "ladies", "her ")
+        skip_markers = ("digest for", "shop is now open", "in our she writes ai shop")
+
+        prioritized = sorted(
+            feeds,
+            key=lambda f: (
+                0
+                if any(
+                    m in f"{f['title']} {f['url']}".lower()
+                    for m in women_markers
+                )
+                else 1
+            ),
+        )
+        picks: list[InspirationPiece] = []
+        for feed in prioritized[:4]:
+            try:
+                items = await fetch_feed_articles(
+                    url=feed["url"],
+                    feed_title=feed["title"],
+                    limit=6,
+                    fetch_fn=feed_fetch_fn,
+                )
+            except Exception:
+                continue
+            for item in items:
+                title_low = item.title.lower()
+                if any(marker in title_low for marker in skip_markers):
+                    continue
+                picks.append(
+                    InspirationPiece(
+                        title=item.title,
+                        author=item.author,
+                        publication=item.feed_title,
+                        url=item.link,
+                        excerpt=item.excerpt,
+                    )
+                )
+                if len(picks) >= limit:
+                    return picks
+        return picks
+
     @app.get("/api/communities")
     def get_community_hub_api() -> dict[str, Any]:
         return {
             "today_weekday": datetime.now().strftime("%A"),
+            "author_bio": db.get_setting("author_bio", ""),
             "communities": db.list_communities(),
             "relationships": db.list_relationships(),
             "logs": db.list_community_logs(limit=25),
         }
+
+    @app.put("/api/settings/author-bio")
+    def save_author_bio_api(req: AuthorBioRequest) -> dict[str, str]:
+        saved = db.set_setting("author_bio", req.author_bio.strip())
+        return {"author_bio": saved}
+
+    @app.get("/api/communities/inspiration-picks")
+    async def list_inspiration_picks_api(
+        limit: int = Query(default=8, ge=1, le=20),
+    ) -> list[dict[str, Any]]:
+        picks = await _fetch_inspiration_picks(limit=limit)
+        return [p.model_dump(mode="json") for p in picks]
 
     @app.post("/api/communities")
     def create_community_api(req: CommunityCreateRequest) -> dict[str, Any]:
@@ -677,6 +742,15 @@ def create_app(
             raise HTTPException(status_code=404, detail="Draft not found.")
         draft_text = _read_text_safe(draft_file)
         contract = load_voice_contract(contract_file)
+        bio = (
+            req.author_bio.strip()
+            if req.author_bio is not None
+            else db.get_setting("author_bio", "")
+        )
+        inspiration = req.inspiration
+        if req.include_inspiration and inspiration is None:
+            picks = await _fetch_inspiration_picks(limit=1)
+            inspiration = picks[0] if picks else None
 
         if req.mode == "llm":
             try:
@@ -689,6 +763,8 @@ def create_app(
                     angle_hint=req.angle_hint,
                     contract=contract,
                     llm_client=llm_client_factory(),
+                    author_bio=bio,
+                    inspiration=inspiration,
                 )
             except Exception as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -699,6 +775,8 @@ def create_app(
                 draft_text=draft_text,
                 post_url=req.post_url,
                 contract=contract,
+                author_bio=bio,
+                inspiration=inspiration,
             )
         return result.model_dump(mode="json")
 

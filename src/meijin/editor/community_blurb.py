@@ -13,6 +13,16 @@ from meijin.models.voice import LintViolation, VoiceContract
 _IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\)\s*$")
 
 
+class InspirationPiece(BaseModel):
+    """A real recent article (e.g. written by a woman in tech/AI) to shout out."""
+
+    title: str = Field(..., min_length=1)
+    author: str = ""
+    publication: str = ""
+    url: str = ""
+    excerpt: str = ""
+
+
 class CommunityBlurbPayload(BaseModel):
     """Structured LLM output for a tailored community share blurb."""
 
@@ -24,6 +34,7 @@ class CommunityBlurbResult(BaseModel):
     """Copy-paste ready blurb for manual sharing in a community thread."""
 
     blurb_text: str
+    inspiration_used: InspirationPiece | None = None
     lint_violations: list[LintViolation] = Field(default_factory=list)
     mode: str = "deterministic"
     token_cost_usd: float = Field(default=0.0, ge=0.0)
@@ -55,23 +66,49 @@ def build_community_blurb_deterministic(
     draft_text: str,
     post_url: str,
     contract: VoiceContract,
+    author_bio: str = "",
+    inspiration: InspirationPiece | None = None,
 ) -> CommunityBlurbResult:
-    """Build an authentic, zero-LLM share blurb ready for manual copy-paste."""
+    """Assemble a complete 3-part community post (bio + inspiration + latest article, 0 LLM)."""
     title, first_para, pullquote = _extract_title_and_hook(draft_text)
     opener = (
         f"Happy {ritual_name}, everyone!"
         if ritual_name
-        else f"Sharing my latest piece with the {community_name} community."
+        else f"Hi everyone in {community_name}!"
     )
+
+    sections: list[str] = [opener]
+
+    if author_bio.strip():
+        sections.append(author_bio.strip())
+
+    if inspiration is not None:
+        byline = f" by {inspiration.author}" if inspiration.author.strip() else ""
+        pub = f" ({inspiration.publication})" if inspiration.publication.strip() else ""
+        excerpt_bit = ""
+        if inspiration.excerpt.strip():
+            first_sent = inspiration.excerpt.strip().split(".")[0].strip()
+            if 12 <= len(first_sent) <= 140:
+                excerpt_bit = f" {first_sent}."
+        link_part = f"\n{inspiration.url.strip()}" if inspiration.url.strip() else ""
+        sections.append(
+            f'Inspiration piece this week: "{inspiration.title}"{byline}{pub}.{excerpt_bit}'
+            f"{link_part}"
+        )
+
     core_line = pullquote or first_para or f"I just published {title}."
     link_line = post_url.strip() or "[Paste your Substack post link here]"
-    closing = (
+    sections.append(f'My latest piece: "{title}"\n{core_line}\n{link_line}')
+
+    sections.append(
         "Would love to hear how your team handles this, and I am reading through "
         "everyone else's posts in this thread too."
     )
-    blurb = f"{opener}\n\nI just published \"{title}\". {core_line}\n\n{link_line}\n\n{closing}"
+
+    blurb = "\n\n".join(sections)
     return CommunityBlurbResult(
         blurb_text=blurb,
+        inspiration_used=inspiration,
         lint_violations=lint_text(blurb, contract),
         mode="deterministic",
         token_cost_usd=0.0,
@@ -88,34 +125,51 @@ async def build_community_blurb_llm(
     angle_hint: str,
     contract: VoiceContract,
     llm_client: LLMClient,
+    author_bio: str = "",
+    inspiration: InspirationPiece | None = None,
 ) -> CommunityBlurbResult:
-    """Draft a warm, non-salesy community share blurb via isolated LLMClient."""
+    """Draft a warm, non-salesy 3-part community post via isolated LLMClient."""
     banned_words = ", ".join(contract.banned_phrases)
     banned_rules = "\n".join(f"- [{p.id}] {p.message}" for p in contract.banned_patterns)
     min_w, max_w = contract.avg_sentence_words
 
     system_prompt = (
-        "You are helping a Substack writer craft a short, warm, genuine share message to post "
-        "manually in a peer writer community thread (e.g., Rise Together Thursday in Code Like A "
-        "Girl Chat or She Writes AI).\n\n"
+        "You are helping a Substack writer craft a warm, genuine share post to paste manually "
+        "in a peer writer community thread (such as Rise Together Thursday in Code Like A Girl "
+        "Chat or She Writes AI).\n\n"
         "STRICT RULES:\n"
-        "- Sound like a real peer contributor who gives back to the community, NEVER like a "
-        "marketer or growth hacker.\n"
-        "- Keep it to 3-4 short sentences (under 85 words total).\n"
-        "- Include the post title, the core tension/takeaway from the draft, a placeholder or "
-        "the provided post link, and a genuine question that invites discussion.\n"
+        "- Sound like a real peer contributor who lifts up other writers, NEVER like a marketer.\n"
+        "- Include ALL provided ingredients cleanly in 3 short paragraphs "
+        "(under 150 words total):\n"
+        "  1) A brief, human 1-sentence intro about the author (using AUTHOR BIO if provided).\n"
+        "  2) A genuine shoutout to the INSPIRATION PIECE (exact title, author, and URL — NEVER "
+        "invent or alter the URL or author).\n"
+        "  3) A punchy 1-2 sentence intro to the author's latest article + its link + one "
+        "authentic discussion question.\n"
         f"- Target sentence cadence: {min_w:g}-{max_w:g} words/sentence.\n"
         f"- NEVER use these banned words: {banned_words}\n"
         f"- OBEY these banned pattern rules:\n{banned_rules}"
     )
 
+    insp_block = "None"
+    if inspiration is not None:
+        insp_block = (
+            f"Title: {inspiration.title}\n"
+            f"Author: {inspiration.author or 'Unknown'}\n"
+            f"Publication: {inspiration.publication}\n"
+            f"URL: {inspiration.url}\n"
+            f"Excerpt: {inspiration.excerpt[:300]}"
+        )
+
     user_prompt = (
         f"COMMUNITY: {community_name}\n"
         f"RITUAL / THREAD: {ritual_name or 'Community share thread'}\n"
         f"COMMUNITY NOTES: {community_notes or 'Supportive peer writers'}\n"
-        f"POST URL: {post_url or '[Paste your Substack link here]'}\n"
+        f"AUTHOR BIO: {author_bio or 'Not provided'}\n"
+        f"INSPIRATION PIECE WRITTEN BY A WOMAN:\n{insp_block}\n\n"
+        f"AUTHOR LATEST POST URL: {post_url or '[Paste your Substack link here]'}\n"
         f"EXTRA ANGLE HINT: {angle_hint or 'None'}\n\n"
-        f"DRAFT EXCERPT:\n{draft_text[:2400]}\n\n"
+        f"AUTHOR LATEST DRAFT EXCERPT:\n{draft_text[:2400]}\n\n"
         "Return blurb_text ready to copy-paste manually."
     )
 
@@ -129,6 +183,7 @@ async def build_community_blurb_llm(
     blurb = payload.blurb_text.strip()
     return CommunityBlurbResult(
         blurb_text=blurb,
+        inspiration_used=inspiration,
         lint_violations=lint_text(blurb, contract),
         mode="llm",
         token_cost_usd=llm_client.cost_tracker.total_cost_usd,

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from meijin.editor.community_blurb import (
+    InspirationPiece,
     build_community_blurb_deterministic,
     build_community_blurb_llm,
 )
@@ -123,3 +124,39 @@ def test_deterministic_and_llm_community_blurbs() -> None:
     assert llm_res.mode == "llm"
     assert llm_res.lint_violations == []
     assert llm_res.token_cost_usd == 0.0002
+
+
+def test_deterministic_three_part_rise_together_blurb_includes_bio_and_inspiration() -> None:
+    contract = default_voice_contract()
+    draft = (
+        "# When Output Is Cheap, What Counts as Impact?\n\n"
+        "> When output becomes cheap, **our old metrics stop working.**\n\n"
+        "Teams doubled launches while customer retention stayed flat.\n"
+    )
+    insp = InspirationPiece(
+        title="Let Her Work Speak. That Is All She Asks.",
+        author="Shamim Rajani",
+        publication="Code Like A Girl",
+        url="https://codelikeagirl.substack.com/p/women-in-tech-backhanded-compliments",
+        excerpt="Every woman in tech deserves to be seen for what she builds and not her gender.",
+    )
+    res = build_community_blurb_deterministic(
+        community_name="Code Like A Girl Chat",
+        ritual_name="Rise Together Thursday",
+        draft_text=draft,
+        post_url="https://yourpublication.substack.com/p/when-output-is-cheap",
+        contract=contract,
+        author_bio="I am an applied AI leader writing about engineering judgment.",
+        inspiration=insp,
+    )
+    assert "Rise Together Thursday" in res.blurb_text
+    assert "applied AI leader" in res.blurb_text
+    assert "Let Her Work Speak. That Is All She Asks." in res.blurb_text
+    assert "Shamim Rajani" in res.blurb_text
+    assert (
+        "https://codelikeagirl.substack.com/p/women-in-tech-backhanded-compliments"
+        in res.blurb_text
+    )
+    assert "When Output Is Cheap, What Counts as Impact?" in res.blurb_text
+    assert res.inspiration_used is not None
+    assert res.inspiration_used.author == "Shamim Rajani"

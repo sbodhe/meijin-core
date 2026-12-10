@@ -114,6 +114,12 @@ CREATE TABLE IF NOT EXISTS community_logs (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS stances_fts USING fts5(
     id UNINDEXED,
     topic_cluster,
@@ -840,3 +846,28 @@ class Database:
                 (limit,),
             ).fetchall()
             return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------------
+    # Local Studio Settings (author bio, reusable defaults)
+    # ------------------------------------------------------------------
+    def get_setting(self, key: str, default: str = "") -> str:
+        """Read a persisted local studio setting."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> str:
+        """Upsert a persisted local studio setting."""
+        now = _utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = excluded.updated_at
+                """,
+                (key, value, now),
+            )
+        return value

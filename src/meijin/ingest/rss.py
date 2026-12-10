@@ -67,6 +67,7 @@ class FeedArticle(BaseModel):
     title: str
     link: str
     feed_title: str
+    author: str = ""
     published_at: str = ""
     excerpt: str = ""
     matched_stances: list[dict[str, Any]] = Field(default_factory=list)
@@ -101,6 +102,7 @@ def parse_feed_xml(
     root = ET.fromstring(xml_bytes)
     ns = {
         "content": "http://purl.org/rss/1.0/modules/content/",
+        "dc": "http://purl.org/dc/elements/1.1/",
         "atom": "http://www.w3.org/2005/Atom",
     }
 
@@ -113,6 +115,11 @@ def parse_feed_xml(
         for item in channel.findall("item")[:limit]:
             title = (item.findtext("title") or "Untitled").strip()
             link = (item.findtext("link") or "").strip()
+            author = (
+                item.findtext("dc:creator", namespaces=ns)
+                or item.findtext("author")
+                or ""
+            ).strip()
             pub = _normalize_pubdate(item.findtext("pubDate") or "")
             raw_body = (
                 item.findtext("content:encoded", namespaces=ns)
@@ -126,6 +133,7 @@ def parse_feed_xml(
                     title=title,
                     link=link,
                     feed_title=resolved_title,
+                    author=author,
                     published_at=pub,
                     excerpt=excerpt,
                 )
@@ -139,6 +147,7 @@ def parse_feed_xml(
         title = (entry.findtext("atom:title", namespaces=ns) or "Untitled").strip()
         link_el = entry.find("atom:link", namespaces=ns)
         link = link_el.attrib.get("href", "").strip() if link_el is not None else ""
+        author = (entry.findtext("atom:author/atom:name", namespaces=ns) or "").strip()
         pub = (
             entry.findtext("atom:published", namespaces=ns)
             or entry.findtext("atom:updated", namespaces=ns)
@@ -156,6 +165,7 @@ def parse_feed_xml(
                 title=title,
                 link=link,
                 feed_title=resolved_title,
+                author=author,
                 published_at=pub,
                 excerpt=excerpt,
             )
