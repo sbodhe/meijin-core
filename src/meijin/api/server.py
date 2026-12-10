@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from meijin.editor.formatter import polish_article_deterministic, polish_article
 from meijin.editor.reviser import InlineComment, revise_draft_with_comments
 from meijin.graphs.attribution_graph import _compute_group_lift
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR
+from meijin.graphs.stance_graph import run_stance_graph
 from meijin.ingest.rss import FetchBytesFn, attach_stance_matches, fetch_feed_articles
 from meijin.linters.voice_linter import (
     DEFAULT_CONTRACT_PATH,
@@ -85,6 +87,11 @@ class IdeaUpdateRequest(BaseModel):
 
 class DraftSaveRequest(BaseModel):
     content: str
+
+
+class DraftPublishRequest(BaseModel):
+    content: str | None = None
+    similarity_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
 
 
 class ImageGenerateRequest(BaseModel):
@@ -380,9 +387,18 @@ def create_app(
     # ------------------------------------------------------------------
     @app.get("/api/drafts")
     def list_drafts_api() -> list[dict[str, Any]]:
+        published_runs = db.list_draft_runs(status="published")
+        published_hashes = {str(r["source_hash"]) for r in published_runs}
+        published_ids = {str(r["run_id"]) for r in published_runs}
+
         items: list[dict[str, Any]] = []
         for path in sorted(drafts_root.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
             content = _read_text_safe(path)
+            content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            stem_prefix = f"studio-{path.stem[:28]}-"
+            is_published = content_hash in published_hashes or any(
+                rid.startswith(stem_prefix) for rid in published_ids
+            )
             first_heading = next(
                 (ln[2:].strip() for ln in content.splitlines() if ln.startswith("# ")),
                 path.stem,
@@ -395,6 +411,7 @@ def create_app(
                     "word_count": words,
                     "avg_sentence_words": avg,
                     "modified_at": path.stat().st_mtime,
+                    "published": is_published,
                 }
             )
         return items
@@ -415,6 +432,81 @@ def create_app(
         target = drafts_root / safe
         target.write_text(req.content, encoding="utf-8")
         return {"filename": safe, "saved": True}
+
+    @app.post("/api/drafts/{filename}/publish")
+    async def publish_draft_api(
+        filename: str,
+        req: DraftPublishRequest | None = None,
+    ) -> dict[str, Any]:
+        safe = _validate_filename(filename)
+        if not safe.endswith(".md"):
+            safe = f"{safe}.md"
+        target = drafts_root / safe
+        if req is not None and req.content is not None:
+            target.write_text(req.content, encoding="utf-8")
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Draft not found.")
+
+        content = _read_text_safe(target)
+        if not content.strip():
+            raise HTTPException(status_code=400, detail="Cannot publish an empty draft.")
+
+        source_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        existing_pub = next(
+            (r for r in db.list_draft_runs(status="published") if r["source_hash"] == source_hash),
+            None,
+        )
+        if existing_pub is not None:
+            return {
+                "filename": safe,
+                "run_id": existing_pub["run_id"],
+                "status": "published",
+                "already_published": True,
+                "stances_created": [],
+                "new_stances": [],
+                "edges_created": [],
+                "evolved_stance_ids": [],
+                "token_cost_usd": 0.0,
+            }
+
+        run_id = f"studio-{target.stem[:28]}-{source_hash[:8]}"
+        db.save_draft_run(
+            run_id=run_id,
+            source_hash=source_hash,
+            status="passed",
+            draft_text=content,
+            citations=[],
+        )
+        threshold = req.similarity_threshold if req is not None else 0.80
+        try:
+            result = await run_stance_graph(
+                run_id=run_id,
+                db=db,
+                llm_client=llm_client_factory(),
+                similarity_threshold=threshold,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        all_by_id = {str(r["id"]): dict(r) for r in db.list_stances()}
+        new_stances = []
+        for sid in result.stances_created:
+            row = all_by_id.get(sid)
+            if row:
+                row.pop("embedding", None)
+                new_stances.append(row)
+
+        return {
+            "filename": safe,
+            "run_id": result.run_id,
+            "status": "published",
+            "already_published": False,
+            "stances_created": result.stances_created,
+            "new_stances": new_stances,
+            "edges_created": result.edges_created,
+            "evolved_stance_ids": result.evolved_stance_ids,
+            "token_cost_usd": result.token_cost_usd,
+        }
 
     # ------------------------------------------------------------------
     # Stance Memory & Attribution Telemetry

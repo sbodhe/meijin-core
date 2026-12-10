@@ -23,17 +23,38 @@ def _make_test_app(tmp_path: Path) -> TestClient:
         return PNG_BYTES, "image/png"
 
     async def fake_completion(**kwargs: Any) -> dict[str, Any]:
-        payload = {
-            "revised_markdown": (
-                "# Part 4\n\n"
-                "Teams doubled quarterly launches while customer retention stayed flat.\n"
-            ),
-            "applied_changes": ["Clarified release cadence to quarterly launches."],
-        }
+        sys_msg = kwargs["messages"][0]["content"].lower()
+        if "extract 1-3 atomic" in sys_msg or "stance" in sys_msg:
+            payload: dict[str, Any] = {
+                "stances": [
+                    {
+                        "topic_cluster": "ai-impact-metrics",
+                        "position_summary": (
+                            "Measure AI teams by customer outcomes instead of shipping volume."
+                        ),
+                    }
+                ]
+            }
+        else:
+            payload = {
+                "revised_markdown": (
+                    "# Part 4\n\n"
+                    "Teams doubled quarterly launches while customer retention stayed flat.\n"
+                ),
+                "applied_changes": ["Clarified release cadence to quarterly launches."],
+            }
         return {
             "choices": [{"message": {"content": json.dumps(payload)}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
             "cost_usd": 0.0005,
+        }
+
+    async def fake_embedding(**kwargs: Any) -> dict[str, Any]:
+        _ = kwargs
+        return {
+            "data": [{"embedding": [0.1, 0.2, 0.3, 0.4]}],
+            "usage": {"prompt_tokens": 10, "total_tokens": 10},
+            "cost_usd": 0.0001,
         }
 
     refs_dir = tmp_path / "refs"
@@ -58,6 +79,7 @@ def _make_test_app(tmp_path: Path) -> TestClient:
         studio_dist_dir=tmp_path / "no-dist",
         llm_client_factory=lambda: LLMClient(
             completion_fn=fake_completion,
+            embedding_fn=fake_embedding,
             transcribe_fn=fake_transcribe,
             image_fn=fake_image,
         ),
@@ -375,3 +397,31 @@ def test_studio_api_author_bio_and_auto_inspiration_picks(tmp_path: Path) -> Non
     assert "applied AI leader" in body["blurb_text"]
     assert "SQLite Vector Benchmarks" in body["blurb_text"]
     assert body["inspiration_used"]["title"] == "SQLite Vector Benchmarks"
+
+
+def test_studio_api_publish_draft_syncs_stances_and_is_idempotent(tmp_path: Path) -> None:
+    client = _make_test_app(tmp_path)
+    content = (
+        "# When Output Is Cheap\n\n"
+        "Teams doubled quarterly launches while customer retention stayed flat.\n"
+    )
+    client.put("/api/drafts/part4.md", json={"content": content})
+
+    before = client.get("/api/drafts").json()
+    assert before[0]["published"] is False
+
+    pub = client.post("/api/drafts/part4.md/publish", json={"content": content})
+    assert pub.status_code == 200
+    body = pub.json()
+    assert body["status"] == "published"
+    assert body["already_published"] is False
+    assert len(body["stances_created"]) == 1
+    assert body["new_stances"][0]["topic_cluster"] == "ai-impact-metrics"
+
+    after = client.get("/api/drafts").json()
+    assert after[0]["published"] is True
+
+    # Publishing the exact same content a second time is safely idempotent
+    pub_again = client.post("/api/drafts/part4.md/publish", json={"content": content})
+    assert pub_again.status_code == 200
+    assert pub_again.json()["already_published"] is True

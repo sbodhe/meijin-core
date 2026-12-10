@@ -23,8 +23,12 @@ export default function App() {
   const [seedDraft, setSeedDraft] = useState(null);
   const [openDraftRequest, setOpenDraftRequest] = useState(null);
 
-  useEffect(() => {
+  function refreshOverview() {
     api.overview().then(setOverview).catch(() => {});
+  }
+
+  useEffect(() => {
+    refreshOverview();
   }, [activeTab]);
 
   function handleOpenIdeaInStudio(idea) {
@@ -93,6 +97,7 @@ export default function App() {
             onClearSeed={() => setSeedDraft(null)}
             openDraftRequest={openDraftRequest}
             onClearOpenDraft={() => setOpenDraftRequest(null)}
+            onPublished={refreshOverview}
           />
         )}
         {activeTab === 'covers' && (

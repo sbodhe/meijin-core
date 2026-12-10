@@ -18,6 +18,7 @@ import {
   Loader2,
   Image as ImageIcon,
   Download,
+  CheckCircle2,
 } from 'lucide-react';
 import { api } from '../api';
 import {
@@ -33,6 +34,7 @@ export default function EditorialStudio({
   onClearSeed,
   openDraftRequest,
   onClearOpenDraft,
+  onPublished,
 }) {
   const [drafts, setDrafts] = useState([]);
   const [activeFile, setActiveFile] = useState('');
@@ -43,6 +45,9 @@ export default function EditorialStudio({
   const [copiedCover, setCopiedCover] = useState(false);
   const [covers, setCovers] = useState([]);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishResult, setPublishResult] = useState(null);
+  const [publishError, setPublishError] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
   const [banInput, setBanInput] = useState('');
   const [newFilename, setNewFilename] = useState('');
@@ -232,6 +237,8 @@ export default function EditorialStudio({
     setComposerOpen(false);
     setAppliedChanges([]);
     setReviseError('');
+    setPublishResult(null);
+    setPublishError('');
   }
 
   async function handleSave() {
@@ -240,6 +247,29 @@ export default function EditorialStudio({
     setSavedNotice('Saved');
     await refreshDrafts(activeFile);
     setTimeout(() => setSavedNotice(''), 2000);
+  }
+
+  async function handlePublish() {
+    if (!activeFile || publishing) return;
+    setPublishing(true);
+    setPublishError('');
+    setPublishResult(null);
+    try {
+      const res = await api.publishDraft(activeFile, text);
+      setPublishResult(res);
+      setSavedNotice(
+        res.already_published
+          ? 'Already synced to Stance Memory'
+          : `Published! +${res.stances_created.length} stances synced`
+      );
+      await refreshDrafts(activeFile);
+      if (onPublished) onPublished();
+      setTimeout(() => setSavedNotice(''), 4000);
+    } catch (err) {
+      setPublishError(err.message || 'Could not sync stances for this draft.');
+    } finally {
+      setPublishing(false);
+    }
   }
 
   async function handleCreateDraft() {
@@ -369,7 +399,14 @@ export default function EditorialStudio({
                   : 'bg-transparent border-transparent hover:bg-[var(--color-parchment)]/50'
               }`}
             >
-              <div className="font-medium text-sm text-[var(--color-ink)] truncate">{d.title}</div>
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="font-medium text-sm text-[var(--color-ink)] truncate">{d.title}</div>
+                {d.published && (
+                  <span className="shrink-0 text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[var(--color-sage)]/15 text-[var(--color-sage)] font-semibold">
+                    Published
+                  </span>
+                )}
+              </div>
               <div className="flex items-center justify-between text-[11px] text-[var(--color-ink-muted)] mt-0.5">
                 <span className="truncate font-[var(--font-mono)]">{d.filename}</span>
                 <span>{d.word_count}w</span>
@@ -485,8 +522,66 @@ export default function EditorialStudio({
               <Save className="w-3.5 h-3.5" />
               Save
             </button>
+            <button
+              type="button"
+              disabled={!activeFile || publishing}
+              onClick={handlePublish}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--color-sage)] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              title="Mark this article published and run Graph B to extract stances & evolution edges into Stance Memory"
+            >
+              {publishing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              )}
+              {publishing ? 'Syncing Stances...' : 'Mark Published'}
+            </button>
           </div>
         </div>
+
+        {/* Publish & Stance Sync Banner */}
+        {publishError && (
+          <div className="px-4 py-2.5 bg-[var(--color-terracotta)]/10 border-b border-[var(--color-terracotta)]/30 text-xs text-[var(--color-terracotta)] flex items-center justify-between gap-2">
+            <span>Publish sync error: {publishError}</span>
+            <button
+              type="button"
+              onClick={() => setPublishError('')}
+              className="p-0.5 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+        {publishResult && (
+          <div className="p-3.5 bg-[var(--color-sage)]/10 border-b border-[var(--color-sage)]/30 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--color-sage)]">
+                {publishResult.already_published
+                  ? 'This exact version is already recorded as published in Stance Memory.'
+                  : `Published & synced to Stance Memory (+${publishResult.stances_created.length} stances, ${publishResult.edges_created.length} evolution edge${publishResult.edges_created.length === 1 ? '' : 's'})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPublishResult(null)}
+                className="p-0.5 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {publishResult.new_stances?.length > 0 && (
+              <ul className="space-y-1 text-[11px] text-[var(--color-ink)] list-disc pl-4">
+                {publishResult.new_stances.map((st) => (
+                  <li key={st.id}>
+                    <span className="font-[var(--font-mono)] text-[var(--color-cobalt)]">
+                      [{st.topic_cluster}]
+                    </span>{' '}
+                    {st.position_summary}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Cover Picker Drawer */}
         {coverPickerOpen && (
