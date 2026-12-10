@@ -108,6 +108,21 @@ function renderMarkdown(markdown, { forSubstackClipboard = false } = {}) {
       continue;
     }
 
+    if (block.split('\n').every((line) => line.trim().startsWith('>'))) {
+      const quoteBody = block
+        .split('\n')
+        .map((line) => line.trim().replace(/^>\s?/, ''))
+        .join('<br />');
+      if (forSubstackClipboard) {
+        parts.push(`<blockquote><p>${formatInline(quoteBody)}</p></blockquote>`);
+      } else {
+        parts.push(
+          `<blockquote class="editorial-pullquote"><p>${formatInline(quoteBody)}</p></blockquote>`
+        );
+      }
+      continue;
+    }
+
     if (block.startsWith('### ')) {
       const tag = forSubstackClipboard ? 'h4' : 'h3';
       parts.push(`<${tag}>${formatInline(block.slice(4))}</${tag}>`);

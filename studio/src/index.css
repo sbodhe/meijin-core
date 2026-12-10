@@ -67,3 +67,19 @@ body {
   margin: 1.75rem auto;
   opacity: 0.7;
 }
+
+.editorial-prose blockquote.editorial-pullquote {
+  margin: 1.5rem 0;
+  padding: 1rem 1.35rem;
+  border-left: 3px solid var(--color-cobalt);
+  background: color-mix(in srgb, var(--color-parchment) 75%, white);
+  border-radius: 0 0.75rem 0.75rem 0;
+}
+
+.editorial-prose blockquote.editorial-pullquote p {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1.38;
+  color: var(--color-ink);
+}
