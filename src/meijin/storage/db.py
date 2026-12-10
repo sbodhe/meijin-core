@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS communities (
     ritual_name TEXT NOT NULL DEFAULT '',
     cadence_day TEXT NOT NULL DEFAULT 'Anytime',
     traffic_tier TEXT NOT NULL DEFAULT 'high',
+    inspiration_focus TEXT NOT NULL DEFAULT 'auto',
     notes TEXT NOT NULL DEFAULT '',
     last_shared_at TEXT,
     last_shared_post TEXT NOT NULL DEFAULT '',
@@ -187,6 +188,14 @@ class Database:
         """Create all tables, triggers, and FTS5 index idempotently."""
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            comm_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(communities)").fetchall()
+            }
+            if "inspiration_focus" not in comm_cols:
+                conn.execute(
+                    "ALTER TABLE communities "
+                    "ADD COLUMN inspiration_focus TEXT NOT NULL DEFAULT 'auto'"
+                )
 
     def vec_version(self) -> str:
         """Return the loaded sqlite-vec version string."""
@@ -625,6 +634,7 @@ class Database:
         ritual_name: str = "",
         cadence_day: str = "Anytime",
         traffic_tier: str = "high",
+        inspiration_focus: str = "auto",
         notes: str = "",
         last_shared_at: str | None = None,
         last_shared_post: str = "",
@@ -638,9 +648,10 @@ class Database:
                 """
                 INSERT INTO communities (
                     id, name, platform, url, ritual_name, cadence_day,
-                    traffic_tier, notes, last_shared_at, last_shared_post, created_at
+                    traffic_tier, inspiration_focus, notes,
+                    last_shared_at, last_shared_post, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     platform = excluded.platform,
@@ -648,6 +659,7 @@ class Database:
                     ritual_name = excluded.ritual_name,
                     cadence_day = excluded.cadence_day,
                     traffic_tier = excluded.traffic_tier,
+                    inspiration_focus = excluded.inspiration_focus,
                     notes = excluded.notes,
                     last_shared_at = COALESCE(excluded.last_shared_at, communities.last_shared_at),
                     last_shared_post = CASE
@@ -663,6 +675,7 @@ class Database:
                     ritual_name,
                     cadence_day,
                     traffic_tier,
+                    inspiration_focus,
                     notes,
                     last_shared_at,
                     last_shared_post,

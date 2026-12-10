@@ -104,7 +104,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ author_bio }),
     }),
-  getInspirationPicks: () => request('/api/communities/inspiration-picks'),
+  getInspirationPicks: ({ focus = 'auto', communityId = '' } = {}) => {
+    const params = new URLSearchParams();
+    if (focus) params.set('focus', focus);
+    if (communityId) params.set('community_id', communityId);
+    return request(`/api/communities/inspiration-picks?${params.toString()}`);
+  },
   createCommunity: (payload) =>
     request('/api/communities', {
       method: 'POST',

@@ -58,6 +58,7 @@ export default function CommunityHub() {
   const [savingBio, setSavingBio] = useState(false);
   const [drafts, setDrafts] = useState([]);
   const [inspirationPicks, setInspirationPicks] = useState([]);
+  const [inspirationFocus, setInspirationFocus] = useState('auto');
   const [selectedInspirationIdx, setSelectedInspirationIdx] = useState(0);
   const [includeInspiration, setIncludeInspiration] = useState(true);
   const [notice, setNotice] = useState('');
@@ -72,6 +73,7 @@ export default function CommunityHub() {
     ritual_name: '',
     cadence_day: 'Thursday',
     traffic_tier: 'high',
+    inspiration_focus: 'auto',
     notes: '',
   });
 
@@ -141,6 +143,7 @@ export default function CommunityHub() {
       ritual_name: '',
       cadence_day: 'Thursday',
       traffic_tier: 'high',
+      inspiration_focus: 'auto',
       notes: '',
     });
     setShowAddComm(false);
@@ -163,12 +166,13 @@ export default function CommunityHub() {
       setSelectedDraft(targetDraft);
       setBlurbBusy(true);
       try {
-        let picks = inspirationPicks;
-        if (picks.length === 0) {
-          picks = await api.getInspirationPicks().catch(() => []);
-          setInspirationPicks(picks);
-          setSelectedInspirationIdx(0);
-        }
+        const pickRes = await api
+          .getInspirationPicks({ focus: 'auto', communityId: community.id })
+          .catch(() => ({ focus: 'all', picks: [] }));
+        const picks = pickRes.picks || [];
+        setInspirationFocus(pickRes.focus || 'all');
+        setInspirationPicks(picks);
+        setSelectedInspirationIdx(0);
         const chosenInspiration = includeInspiration ? picks[0] || null : null;
         const res = await api.draftCommunityBlurb({
           community_id: community.id,
@@ -177,6 +181,7 @@ export default function CommunityHub() {
           angle_hint: '',
           author_bio: authorBio,
           include_inspiration: includeInspiration,
+          inspiration_focus: pickRes.focus || 'all',
           inspiration: chosenInspiration,
           mode: 'deterministic',
         });
@@ -186,6 +191,38 @@ export default function CommunityHub() {
       } finally {
         setBlurbBusy(false);
       }
+    }
+  }
+
+  async function handleChangeInspirationFocus(nextFocus) {
+    if (!blurbTarget) return;
+    setInspirationFocus(nextFocus);
+    setBlurbBusy(true);
+    setError('');
+    try {
+      const pickRes = await api
+        .getInspirationPicks({ focus: nextFocus, communityId: blurbTarget.id })
+        .catch(() => ({ focus: nextFocus, picks: [] }));
+      const picks = pickRes.picks || [];
+      setInspirationPicks(picks);
+      setSelectedInspirationIdx(0);
+      const chosenInspiration = includeInspiration ? picks[0] || null : null;
+      const res = await api.draftCommunityBlurb({
+        community_id: blurbTarget.id,
+        draft_filename: selectedDraft,
+        post_url: postUrl,
+        angle_hint: angleHint,
+        author_bio: authorBio,
+        include_inspiration: includeInspiration,
+        inspiration_focus: nextFocus,
+        inspiration: chosenInspiration,
+        mode: 'deterministic',
+      });
+      setBlurbText(res.blurb_text);
+    } catch (err) {
+      setError(err.message || 'Could not refresh inspiration picks.');
+    } finally {
+      setBlurbBusy(false);
     }
   }
 
@@ -205,6 +242,7 @@ export default function CommunityHub() {
         angle_hint: angleHint,
         author_bio: authorBio,
         include_inspiration: useInsp,
+        inspiration_focus: inspirationFocus,
         inspiration: chosenInspiration,
         mode,
       });
@@ -401,6 +439,16 @@ export default function CommunityHub() {
               <option value="medium">Medium traction</option>
               <option value="emerging">Emerging / testing</option>
             </select>
+            <select
+              value={commForm.inspiration_focus}
+              onChange={(e) => setCommForm({ ...commForm, inspiration_focus: e.target.value })}
+              className="bg-[var(--color-parchment)]/50 border border-[var(--color-border)] rounded-lg px-3 py-2 text-sm md:col-span-3"
+            >
+              <option value="auto">Inspiration feed scope: Auto-match community audience</option>
+              <option value="applied_ai">Inspiration feed scope: Applied AI, Engineering &amp; Product</option>
+              <option value="women_in_tech">Inspiration feed scope: Women in Tech / AI</option>
+              <option value="all">Inspiration feed scope: All subscribed RSS feeds</option>
+            </select>
           </div>
           <textarea
             rows={2}
@@ -486,23 +534,35 @@ export default function CommunityHub() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <div className="flex items-center justify-between mb-1">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs text-[var(--color-ink-muted)]">
-                  Auto-Picked Inspiration Piece (Woman-Authored RSS)
+                  Auto-Picked Inspiration Piece
                 </label>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeInspiration}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setIncludeInspiration(next);
-                      generateBlurb('deterministic', selectedInspirationIdx, next);
-                    }}
-                  />
-                  Include shoutout
-                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={inspirationFocus}
+                    onChange={(e) => handleChangeInspirationFocus(e.target.value)}
+                    className="bg-[var(--color-parchment)] border border-[var(--color-border)] rounded px-2 py-0.5 text-[11px]"
+                    title="Choose which RSS feed pool to pull inspiration from for this community"
+                  >
+                    <option value="applied_ai">Applied AI &amp; Product</option>
+                    <option value="women_in_tech">Women in Tech / AI</option>
+                    <option value="all">All Feeds</option>
+                  </select>
+                  <label className="inline-flex items-center gap-1 text-[11px] text-[var(--color-ink-muted)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeInspiration}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setIncludeInspiration(next);
+                        generateBlurb('deterministic', selectedInspirationIdx, next);
+                      }}
+                    />
+                    Include
+                  </label>
+                </div>
               </div>
               <select
                 disabled={!includeInspiration || inspirationPicks.length === 0}

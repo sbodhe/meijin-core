@@ -14,7 +14,7 @@ _IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\)\s*$")
 
 
 class InspirationPiece(BaseModel):
-    """A real recent article (e.g. written by a woman in tech/AI) to shout out."""
+    """A real recent article from subscribed feeds to shout out alongside your post."""
 
     title: str = Field(..., min_length=1)
     author: str = ""
@@ -135,15 +135,16 @@ async def build_community_blurb_llm(
 
     system_prompt = (
         "You are helping a Substack writer craft a warm, genuine share post to paste manually "
-        "in a peer writer community thread (such as Rise Together Thursday in Code Like A Girl "
-        "Chat or She Writes AI).\n\n"
+        "in a peer writer or practitioner community thread.\n\n"
         "STRICT RULES:\n"
+        "- Match the exact audience of COMMUNITY (do NOT assume a gender-specific group unless "
+        "COMMUNITY itself is explicitly one).\n"
         "- Sound like a real peer contributor who lifts up other writers, NEVER like a marketer.\n"
         "- Include ALL provided ingredients cleanly in 3 short paragraphs "
         "(under 150 words total):\n"
         "  1) A brief, human 1-sentence intro about the author (using AUTHOR BIO if provided).\n"
-        "  2) A genuine shoutout to the INSPIRATION PIECE (exact title, author, and URL — NEVER "
-        "invent or alter the URL or author).\n"
+        "  2) A genuine shoutout to the INSPIRATION PIECE (exact title, author, and URL; NEVER "
+        "invent or alter the URL or author). Skip this paragraph if INSPIRATION PIECE is None.\n"
         "  3) A punchy 1-2 sentence intro to the author's latest article + its link + one "
         "authentic discussion question.\n"
         f"- Target sentence cadence: {min_w:g}-{max_w:g} words/sentence.\n"
@@ -166,7 +167,7 @@ async def build_community_blurb_llm(
         f"RITUAL / THREAD: {ritual_name or 'Community share thread'}\n"
         f"COMMUNITY NOTES: {community_notes or 'Supportive peer writers'}\n"
         f"AUTHOR BIO: {author_bio or 'Not provided'}\n"
-        f"INSPIRATION PIECE WRITTEN BY A WOMAN:\n{insp_block}\n\n"
+        f"INSPIRATION PIECE TO SHOUT OUT:\n{insp_block}\n\n"
         f"AUTHOR LATEST POST URL: {post_url or '[Paste your Substack link here]'}\n"
         f"EXTRA ANGLE HINT: {angle_hint or 'None'}\n\n"
         f"AUTHOR LATEST DRAFT EXCERPT:\n{draft_text[:2400]}\n\n"

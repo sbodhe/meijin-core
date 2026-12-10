@@ -342,9 +342,24 @@ def test_studio_api_author_bio_and_auto_inspiration_picks(tmp_path: Path) -> Non
         },
     ).json()
 
-    picks = client.get("/api/communities/inspiration-picks")
+    picks = client.get(f"/api/communities/inspiration-picks?focus=auto&community_id={comm['id']}")
     assert picks.status_code == 200
-    assert len(picks.json()) == 1
+    assert picks.json()["focus"] == "women_in_tech"
+    assert len(picks.json()["picks"]) == 1
+
+    ai_comm = client.post(
+        "/api/communities",
+        json={
+            "name": "Applied AI Builders Chat",
+            "ritual_name": "Weekly Demo Thread",
+            "cadence_day": "Friday",
+        },
+    ).json()
+    ai_picks = client.get(
+        f"/api/communities/inspiration-picks?focus=auto&community_id={ai_comm['id']}"
+    )
+    assert ai_picks.status_code == 200
+    assert ai_picks.json()["focus"] == "applied_ai"
 
     blurb = client.post(
         "/api/communities/draft-blurb",

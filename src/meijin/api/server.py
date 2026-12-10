@@ -118,6 +118,7 @@ class CommunityCreateRequest(BaseModel):
     ritual_name: str = ""
     cadence_day: str = "Anytime"
     traffic_tier: Literal["high", "medium", "emerging"] = "high"
+    inspiration_focus: Literal["auto", "women_in_tech", "applied_ai", "all"] = "auto"
     notes: str = ""
 
 
@@ -148,6 +149,7 @@ class CommunityBlurbRequest(BaseModel):
     angle_hint: str = ""
     author_bio: str | None = None
     include_inspiration: bool = True
+    inspiration_focus: Literal["auto", "women_in_tech", "applied_ai", "all"] | None = None
     inspiration: InspirationPiece | None = None
     mode: Literal["deterministic", "llm"] = "deterministic"
 
@@ -631,29 +633,54 @@ def create_app(
     # ------------------------------------------------------------------
     # Community Networking & Relationship Hub (local-first, manual share)
     # ------------------------------------------------------------------
-    async def _fetch_inspiration_picks(limit: int = 8) -> list[InspirationPiece]:
+    _WOMEN_MARKERS = ("girl", "women", "woman", "she ", "shewrites", "ladies", "her ")
+
+    def _resolve_inspiration_focus(
+        community: dict[str, Any] | None,
+        explicit_focus: str | None = None,
+    ) -> str:
+        chosen = explicit_focus or (community or {}).get("inspiration_focus") or "auto"
+        if chosen != "auto":
+            return str(chosen)
+        if community is None:
+            return "all"
+        haystack = " ".join(
+            [
+                str(community.get("name", "")),
+                str(community.get("url", "")),
+                str(community.get("notes", "")),
+            ]
+        ).lower()
+        if any(marker in haystack for marker in _WOMEN_MARKERS):
+            return "women_in_tech"
+        return "applied_ai"
+
+    async def _fetch_inspiration_picks(
+        *,
+        focus: str = "all",
+        limit: int = 8,
+    ) -> list[InspirationPiece]:
         feeds = db.list_feeds()
-        women_markers = ("girl", "women", "woman", "she ", "shewrites", "ladies", "her ")
         skip_markers = ("digest for", "shop is now open", "in our she writes ai shop")
 
-        prioritized = sorted(
-            feeds,
-            key=lambda f: (
-                0
-                if any(
-                    m in f"{f['title']} {f['url']}".lower()
-                    for m in women_markers
-                )
-                else 1
-            ),
-        )
+        def _is_women_feed(feed: dict[str, Any]) -> bool:
+            haystack = f"{feed['title']} {feed['url']}".lower()
+            return any(m in haystack for m in _WOMEN_MARKERS)
+
+        if focus == "women_in_tech":
+            selected_feeds = [f for f in feeds if _is_women_feed(f)] or feeds
+        elif focus == "applied_ai":
+            selected_feeds = [f for f in feeds if not _is_women_feed(f)] or feeds
+        else:
+            selected_feeds = feeds
+
         picks: list[InspirationPiece] = []
-        for feed in prioritized[:4]:
+        for feed in selected_feeds[:6]:
             try:
                 items = await fetch_feed_articles(
                     url=feed["url"],
                     feed_title=feed["title"],
-                    limit=6,
+                    limit=5,
                     fetch_fn=feed_fetch_fn,
                 )
             except Exception:
@@ -692,10 +719,19 @@ def create_app(
 
     @app.get("/api/communities/inspiration-picks")
     async def list_inspiration_picks_api(
+        focus: Literal["auto", "women_in_tech", "applied_ai", "all"] = Query(default="all"),
+        community_id: str | None = Query(default=None),
         limit: int = Query(default=8, ge=1, le=20),
-    ) -> list[dict[str, Any]]:
-        picks = await _fetch_inspiration_picks(limit=limit)
-        return [p.model_dump(mode="json") for p in picks]
+    ) -> dict[str, Any]:
+        community = db.get_community(community_id) if community_id else None
+        resolved_focus = _resolve_inspiration_focus(
+            community, explicit_focus=None if focus == "auto" else focus
+        )
+        picks = await _fetch_inspiration_picks(focus=resolved_focus, limit=limit)
+        return {
+            "focus": resolved_focus,
+            "picks": [p.model_dump(mode="json") for p in picks],
+        }
 
     @app.post("/api/communities")
     def create_community_api(req: CommunityCreateRequest) -> dict[str, Any]:
@@ -707,6 +743,7 @@ def create_app(
             ritual_name=req.ritual_name.strip(),
             cadence_day=req.cadence_day.strip() or "Anytime",
             traffic_tier=req.traffic_tier,
+            inspiration_focus=req.inspiration_focus,
             notes=req.notes.strip(),
         )
 
@@ -749,7 +786,14 @@ def create_app(
         )
         inspiration = req.inspiration
         if req.include_inspiration and inspiration is None:
-            picks = await _fetch_inspiration_picks(limit=1)
+            explicit = (
+                None if req.inspiration_focus in (None, "auto") else req.inspiration_focus
+            )
+            resolved_focus = _resolve_inspiration_focus(
+                community,
+                explicit_focus=explicit,
+            )
+            picks = await _fetch_inspiration_picks(focus=resolved_focus, limit=1)
             inspiration = picks[0] if picks else None
 
         if req.mode == "llm":
