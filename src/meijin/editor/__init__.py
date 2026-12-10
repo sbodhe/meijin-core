@@ -1,5 +1,11 @@
 """Editorial Markdown formatting and comment-driven revision utilities."""
 
+from meijin.editor.community_blurb import (
+    CommunityBlurbPayload,
+    CommunityBlurbResult,
+    build_community_blurb_deterministic,
+    build_community_blurb_llm,
+)
 from meijin.editor.formatter import (
     PolishedArticlePayload,
     PolishResult,
@@ -14,11 +20,15 @@ from meijin.editor.reviser import (
 )
 
 __all__ = [
+    "CommunityBlurbPayload",
+    "CommunityBlurbResult",
     "InlineComment",
     "PolishResult",
     "PolishedArticlePayload",
     "RevisedDraftPayload",
     "RevisionResult",
+    "build_community_blurb_deterministic",
+    "build_community_blurb_llm",
     "polish_article_deterministic",
     "polish_article_llm",
     "revise_draft_with_comments",

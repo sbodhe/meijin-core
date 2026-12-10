@@ -97,4 +97,37 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  getCommunities: () => request('/api/communities'),
+  createCommunity: (payload) =>
+    request('/api/communities', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteCommunity: (id) => request(`/api/communities/${id}`, { method: 'DELETE' }),
+  logCommunityShare: (id, payload) =>
+    request(`/api/communities/${id}/log-share`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  draftCommunityBlurb: (payload) =>
+    request('/api/communities/draft-blurb', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  createRelationship: (payload) =>
+    request('/api/relationships', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteRelationship: (id) => request(`/api/relationships/${id}`, { method: 'DELETE' }),
+  engageRelationship: (id, payload) =>
+    request(`/api/relationships/${id}/engage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 };

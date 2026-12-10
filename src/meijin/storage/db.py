@@ -78,6 +78,42 @@ CREATE TABLE IF NOT EXISTS feeds (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS communities (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'Substack Chat',
+    url TEXT NOT NULL DEFAULT '',
+    ritual_name TEXT NOT NULL DEFAULT '',
+    cadence_day TEXT NOT NULL DEFAULT 'Anytime',
+    traffic_tier TEXT NOT NULL DEFAULT 'high',
+    notes TEXT NOT NULL DEFAULT '',
+    last_shared_at TEXT,
+    last_shared_post TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS relationships (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    publication TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    community_id TEXT,
+    topics TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'warming',
+    notes TEXT NOT NULL DEFAULT '',
+    last_engaged_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS community_logs (
+    id TEXT PRIMARY KEY,
+    community_id TEXT,
+    relationship_id TEXT,
+    kind TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS stances_fts USING fts5(
     id UNINDEXED,
     topic_cluster,
@@ -569,3 +605,238 @@ class Database:
         with self.connect() as conn:
             cursor = conn.execute("DELETE FROM feeds WHERE id = ?", (feed_id,))
             return cursor.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Community Networking & Relationship Hub (local-first, manual-only)
+    # ------------------------------------------------------------------
+    def save_community(
+        self,
+        *,
+        community_id: str,
+        name: str,
+        platform: str = "Substack Chat",
+        url: str = "",
+        ritual_name: str = "",
+        cadence_day: str = "Anytime",
+        traffic_tier: str = "high",
+        notes: str = "",
+        last_shared_at: str | None = None,
+        last_shared_post: str = "",
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert or update a community / recurring share thread."""
+        now = _utc_now_iso()
+        created = created_at or now
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO communities (
+                    id, name, platform, url, ritual_name, cadence_day,
+                    traffic_tier, notes, last_shared_at, last_shared_post, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    platform = excluded.platform,
+                    url = excluded.url,
+                    ritual_name = excluded.ritual_name,
+                    cadence_day = excluded.cadence_day,
+                    traffic_tier = excluded.traffic_tier,
+                    notes = excluded.notes,
+                    last_shared_at = COALESCE(excluded.last_shared_at, communities.last_shared_at),
+                    last_shared_post = CASE
+                        WHEN excluded.last_shared_post != '' THEN excluded.last_shared_post
+                        ELSE communities.last_shared_post
+                    END
+                """,
+                (
+                    community_id,
+                    name,
+                    platform,
+                    url,
+                    ritual_name,
+                    cadence_day,
+                    traffic_tier,
+                    notes,
+                    last_shared_at,
+                    last_shared_post,
+                    created,
+                ),
+            )
+            row = conn.execute("SELECT * FROM communities WHERE id = ?", (community_id,)).fetchone()
+            return dict(row)
+
+    def list_communities(self) -> list[dict[str, Any]]:
+        """List all tracked communities ordered by traffic tier and creation."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM communities
+                ORDER BY CASE traffic_tier WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                         created_at ASC
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_community(self, community_id: str) -> dict[str, Any] | None:
+        """Fetch a single community by id."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM communities WHERE id = ?", (community_id,)).fetchone()
+            return dict(row) if row else None
+
+    def delete_community(self, community_id: str) -> bool:
+        """Delete a tracked community by id."""
+        with self.connect() as conn:
+            cursor = conn.execute("DELETE FROM communities WHERE id = ?", (community_id,))
+            return cursor.rowcount > 0
+
+    def record_community_share(
+        self,
+        *,
+        community_id: str,
+        post_title: str,
+        log_id: str,
+        note: str = "",
+    ) -> dict[str, Any] | None:
+        """Record a manual share in a community and append an activity log entry."""
+        now = _utc_now_iso()
+        summary = f"Shared '{post_title}'" + (f" ({note})" if note else "")
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE communities
+                SET last_shared_at = ?, last_shared_post = ?
+                WHERE id = ?
+                """,
+                (now, post_title, community_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+            conn.execute(
+                """
+                INSERT INTO community_logs (
+                    id, community_id, relationship_id, kind, summary, created_at
+                )
+                VALUES (?, ?, NULL, 'shared_post', ?, ?)
+                """,
+                (log_id, community_id, summary, now),
+            )
+            row = conn.execute("SELECT * FROM communities WHERE id = ?", (community_id,)).fetchone()
+            return dict(row)
+
+    def save_relationship(
+        self,
+        *,
+        relationship_id: str,
+        name: str,
+        publication: str = "",
+        url: str = "",
+        community_id: str | None = None,
+        topics: str = "",
+        status: str = "warming",
+        notes: str = "",
+        last_engaged_at: str | None = None,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert or update a peer writer / relationship contact."""
+        now = _utc_now_iso()
+        created = created_at or now
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO relationships (
+                    id, name, publication, url, community_id, topics,
+                    status, notes, last_engaged_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    publication = excluded.publication,
+                    url = excluded.url,
+                    community_id = excluded.community_id,
+                    topics = excluded.topics,
+                    status = excluded.status,
+                    notes = excluded.notes,
+                    last_engaged_at = COALESCE(
+                        excluded.last_engaged_at, relationships.last_engaged_at
+                    )
+                """,
+                (
+                    relationship_id,
+                    name,
+                    publication,
+                    url,
+                    community_id,
+                    topics,
+                    status,
+                    notes,
+                    last_engaged_at,
+                    created,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM relationships WHERE id = ?", (relationship_id,)
+            ).fetchone()
+            return dict(row)
+
+    def list_relationships(self) -> list[dict[str, Any]]:
+        """List all tracked peer writers ordered by most recent engagement."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM relationships ORDER BY COALESCE(last_engaged_at, created_at) DESC"
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_relationship(self, relationship_id: str) -> dict[str, Any] | None:
+        """Fetch a single relationship by id."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM relationships WHERE id = ?", (relationship_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_relationship(self, relationship_id: str) -> bool:
+        """Delete a tracked relationship by id."""
+        with self.connect() as conn:
+            cursor = conn.execute("DELETE FROM relationships WHERE id = ?", (relationship_id,))
+            return cursor.rowcount > 0
+
+    def record_relationship_engagement(
+        self,
+        *,
+        relationship_id: str,
+        kind: str,
+        summary: str,
+        log_id: str,
+    ) -> dict[str, Any] | None:
+        """Log a genuine human engagement (comment, recommendation, shoutout, collab)."""
+        now = _utc_now_iso()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                "UPDATE relationships SET last_engaged_at = ? WHERE id = ?",
+                (now, relationship_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+            conn.execute(
+                """
+                INSERT INTO community_logs (
+                    id, community_id, relationship_id, kind, summary, created_at
+                )
+                VALUES (?, NULL, ?, ?, ?, ?)
+                """,
+                (log_id, relationship_id, kind, summary, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM relationships WHERE id = ?", (relationship_id,)
+            ).fetchone()
+            return dict(row)
+
+    def list_community_logs(self, limit: int = 25) -> list[dict[str, Any]]:
+        """List recent community shares and relationship touchpoints."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM community_logs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]

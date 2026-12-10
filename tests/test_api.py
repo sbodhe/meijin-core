@@ -244,3 +244,72 @@ def test_studio_api_revise_and_enriched_stance_edges(tmp_path: Path) -> None:
     assert "quarterly launches" in body["revised_text"]
     assert len(body["applied_changes"]) == 1
     assert body["token_cost_usd"] == 0.0005
+
+
+def test_studio_api_community_and_relationships(tmp_path: Path) -> None:
+    client = _make_test_app(tmp_path)
+
+    client.put(
+        "/api/drafts/part4.md",
+        json={
+            "content": (
+                "# When Output Is Cheap\n\n"
+                "> When output becomes cheap, our old metrics stop working.\n\n"
+                "Teams doubled quarterly launches while customer retention stayed flat.\n"
+            )
+        },
+    )
+
+    comm = client.post(
+        "/api/communities",
+        json={
+            "name": "Code Like A Girl Chat",
+            "platform": "Substack Chat",
+            "url": "https://codelikeagirl.substack.com/chat",
+            "ritual_name": "Rise Together Thursday",
+            "cadence_day": "Thursday",
+            "traffic_tier": "high",
+        },
+    )
+    assert comm.status_code == 200
+    comm_id = comm.json()["id"]
+
+    blurb = client.post(
+        "/api/communities/draft-blurb",
+        json={
+            "community_id": comm_id,
+            "draft_filename": "part4.md",
+            "mode": "deterministic",
+        },
+    )
+    assert blurb.status_code == 200
+    assert "Rise Together Thursday" in blurb.json()["blurb_text"]
+
+    shared = client.post(
+        f"/api/communities/{comm_id}/log-share",
+        json={"post_title": "When Output Is Cheap", "note": "Rise Together Thursday"},
+    )
+    assert shared.status_code == 200
+    assert shared.json()["last_shared_post"] == "When Output Is Cheap"
+
+    rel = client.post(
+        "/api/relationships",
+        json={"name": "Maya AI", "publication": "She Writes AI", "status": "peer"},
+    )
+    assert rel.status_code == 200
+    rel_id = rel.json()["id"]
+
+    engaged = client.post(
+        f"/api/relationships/{rel_id}/engage",
+        json={"kind": "commented", "summary": "Commented on her evals post."},
+    )
+    assert engaged.status_code == 200
+
+    hub = client.get("/api/communities")
+    assert hub.status_code == 200
+    assert len(hub.json()["communities"]) == 1
+    assert len(hub.json()["relationships"]) == 1
+    assert len(hub.json()["logs"]) == 2
+
+    assert client.delete(f"/api/relationships/{rel_id}").status_code == 200
+    assert client.delete(f"/api/communities/{comm_id}").status_code == 200

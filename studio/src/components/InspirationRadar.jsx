@@ -12,10 +12,12 @@ import {
 import { api } from '../api';
 
 const PRESET_FEEDS = [
-  { title: 'Simon Willison', url: 'https://simonwillison.net/atom/everything/' },
+  { title: 'Code Like A Girl', url: 'https://codelikeagirl.substack.com/feed' },
+  { title: 'She Writes AI', url: 'https://shewritesai.substack.com/feed' },
+  { title: 'One Useful Thing', url: 'https://www.oneusefulthing.org/feed' },
+  { title: 'Hamel Husain', url: 'https://hamel.dev/index.xml' },
   { title: 'Latent Space', url: 'https://www.latent.space/feed' },
-  { title: 'Eugene Yan', url: 'https://eugeneyan.com/rss/' },
-  { title: 'Pragmatic Engineer', url: 'https://newsletter.pragmaticengineer.com/feed' },
+  { title: 'Ahead of AI', url: 'https://magazine.sebastianraschka.com/feed' },
 ];
 
 const KANBAN_STAGES = [

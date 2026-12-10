@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Inbox, Feather, Image as ImageIcon, Compass, Rss } from 'lucide-react';
+import { Inbox, Feather, Image as ImageIcon, Compass, Rss, Users } from 'lucide-react';
 import { api } from './api';
 import CaptureInbox from './components/CaptureInbox';
 import EditorialStudio from './components/EditorialStudio';
 import CoverStudio from './components/CoverStudio';
 import StanceMemory from './components/StanceMemory';
 import InspirationRadar from './components/InspirationRadar';
+import CommunityHub from './components/CommunityHub';
 
 const TABS = [
   { id: 'inbox', label: 'Capture Inbox', icon: Inbox },
   { id: 'radar', label: 'Inspiration & Bank', icon: Rss },
   { id: 'studio', label: 'Editorial Studio', icon: Feather },
   { id: 'covers', label: 'Cover Studio', icon: ImageIcon },
+  { id: 'community', label: 'Community', icon: Users },
   { id: 'memory', label: 'Stances & Stats', icon: Compass },
 ];
 
@@ -96,6 +98,7 @@ export default function App() {
         {activeTab === 'covers' && (
           <CoverStudio onOpenDraftInStudio={handleOpenDraftInStudio} />
         )}
+        {activeTab === 'community' && <CommunityHub />}
         {activeTab === 'memory' && <StanceMemory onOpenInStudio={handleOpenIdeaInStudio} />}
       </main>
     </div>

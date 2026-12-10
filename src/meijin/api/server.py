@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,6 +16,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from meijin.editor.community_blurb import (
+    build_community_blurb_deterministic,
+    build_community_blurb_llm,
+)
 from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
 from meijin.editor.reviser import InlineComment, revise_draft_with_comments
 from meijin.graphs.attribution_graph import _compute_group_lift
@@ -103,6 +108,44 @@ class HarvestRequest(BaseModel):
     source_url: str = ""
     angle_note: str = ""
     tags: list[str] = Field(default_factory=list)
+
+
+class CommunityCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    platform: str = "Substack Chat"
+    url: str = ""
+    ritual_name: str = ""
+    cadence_day: str = "Anytime"
+    traffic_tier: Literal["high", "medium", "emerging"] = "high"
+    notes: str = ""
+
+
+class CommunityLogShareRequest(BaseModel):
+    post_title: str = Field(..., min_length=1)
+    note: str = ""
+
+
+class RelationshipCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    publication: str = ""
+    url: str = ""
+    community_id: str | None = None
+    topics: str = ""
+    status: Literal["warming", "peer", "collaborator", "recommended"] = "warming"
+    notes: str = ""
+
+
+class RelationshipEngageRequest(BaseModel):
+    kind: Literal["commented", "recommended", "shoutout", "collaborated"] = "commented"
+    summary: str = Field(..., min_length=1)
+
+
+class CommunityBlurbRequest(BaseModel):
+    community_id: str = Field(..., min_length=1)
+    draft_filename: str = Field(..., min_length=1)
+    post_url: str = ""
+    angle_hint: str = ""
+    mode: Literal["deterministic", "llm"] = "deterministic"
 
 
 def _validate_filename(filename: str) -> str:
@@ -576,6 +619,122 @@ def create_app(
             status="spark",
             tags=tags,
         )
+
+    # ------------------------------------------------------------------
+    # Community Networking & Relationship Hub (local-first, manual share)
+    # ------------------------------------------------------------------
+    @app.get("/api/communities")
+    def get_community_hub_api() -> dict[str, Any]:
+        return {
+            "today_weekday": datetime.now().strftime("%A"),
+            "communities": db.list_communities(),
+            "relationships": db.list_relationships(),
+            "logs": db.list_community_logs(limit=25),
+        }
+
+    @app.post("/api/communities")
+    def create_community_api(req: CommunityCreateRequest) -> dict[str, Any]:
+        return db.save_community(
+            community_id=f"comm-{uuid.uuid4().hex[:8]}",
+            name=req.name.strip(),
+            platform=req.platform.strip() or "Substack Chat",
+            url=req.url.strip(),
+            ritual_name=req.ritual_name.strip(),
+            cadence_day=req.cadence_day.strip() or "Anytime",
+            traffic_tier=req.traffic_tier,
+            notes=req.notes.strip(),
+        )
+
+    @app.delete("/api/communities/{community_id}")
+    def delete_community_api(community_id: str) -> dict[str, bool]:
+        if not db.delete_community(community_id):
+            raise HTTPException(status_code=404, detail="Community not found.")
+        return {"deleted": True}
+
+    @app.post("/api/communities/{community_id}/log-share")
+    def log_community_share_api(
+        community_id: str,
+        req: CommunityLogShareRequest,
+    ) -> dict[str, Any]:
+        updated = db.record_community_share(
+            community_id=community_id,
+            post_title=req.post_title.strip(),
+            log_id=f"log-{uuid.uuid4().hex[:10]}",
+            note=req.note.strip(),
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Community not found.")
+        return updated
+
+    @app.post("/api/communities/draft-blurb")
+    async def draft_community_blurb_api(req: CommunityBlurbRequest) -> dict[str, Any]:
+        community = db.get_community(req.community_id)
+        if community is None:
+            raise HTTPException(status_code=404, detail="Community not found.")
+        safe = _validate_filename(req.draft_filename)
+        draft_file = drafts_root / safe
+        if not draft_file.exists():
+            raise HTTPException(status_code=404, detail="Draft not found.")
+        draft_text = _read_text_safe(draft_file)
+        contract = load_voice_contract(contract_file)
+
+        if req.mode == "llm":
+            try:
+                result = await build_community_blurb_llm(
+                    community_name=community["name"],
+                    ritual_name=community["ritual_name"],
+                    community_notes=community["notes"],
+                    draft_text=draft_text,
+                    post_url=req.post_url,
+                    angle_hint=req.angle_hint,
+                    contract=contract,
+                    llm_client=llm_client_factory(),
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+        else:
+            result = build_community_blurb_deterministic(
+                community_name=community["name"],
+                ritual_name=community["ritual_name"],
+                draft_text=draft_text,
+                post_url=req.post_url,
+                contract=contract,
+            )
+        return result.model_dump(mode="json")
+
+    @app.post("/api/relationships")
+    def create_relationship_api(req: RelationshipCreateRequest) -> dict[str, Any]:
+        return db.save_relationship(
+            relationship_id=f"rel-{uuid.uuid4().hex[:8]}",
+            name=req.name.strip(),
+            publication=req.publication.strip(),
+            url=req.url.strip(),
+            community_id=req.community_id,
+            topics=req.topics.strip(),
+            status=req.status,
+            notes=req.notes.strip(),
+        )
+
+    @app.delete("/api/relationships/{relationship_id}")
+    def delete_relationship_api(relationship_id: str) -> dict[str, bool]:
+        if not db.delete_relationship(relationship_id):
+            raise HTTPException(status_code=404, detail="Relationship not found.")
+        return {"deleted": True}
+
+    @app.post("/api/relationships/{relationship_id}/engage")
+    def engage_relationship_api(
+        relationship_id: str,
+        req: RelationshipEngageRequest,
+    ) -> dict[str, Any]:
+        updated = db.record_relationship_engagement(
+            relationship_id=relationship_id,
+            kind=req.kind,
+            summary=req.summary.strip(),
+            log_id=f"log-{uuid.uuid4().hex[:10]}",
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Relationship not found.")
+        return updated
 
     # Serve built React Studio bundle when available
     dist_path = Path(studio_dist_dir)
