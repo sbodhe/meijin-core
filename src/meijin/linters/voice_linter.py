@@ -14,6 +14,7 @@ DEFAULT_CONTRACT_PATH = Path("voice_contract.yaml")
 _WORD_RE = re.compile(r"\b[\w'-]+\b")
 _SENTENCE_SPLIT_RE = re.compile(r"[.!?]+(?:\s+|$)")
 _CODE_FENCE_RE = re.compile(r"```.*?```", flags=re.DOTALL)
+_IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\)\s*$")
 
 
 def default_voice_contract() -> VoiceContract:
@@ -142,6 +143,7 @@ def _extract_sentences(text: str) -> list[str]:
             if line.strip()
             and not re.match(r"^#{1,6}\s+", line.strip())
             and not re.match(r"^(?:[-*_]\s*){3,}$", line.strip())
+            and not _IMAGE_LINE_RE.match(line.strip())
         ]
         joined = " ".join(prose_lines)
         if not joined:
@@ -215,6 +217,8 @@ def _check_banned_patterns(lines: list[str], contract: VoiceContract) -> list[Li
         (bp, re.compile(bp.pattern, flags=re.IGNORECASE)) for bp in contract.banned_patterns
     ]
     for line_no, line in enumerate(lines, start=1):
+        if _IMAGE_LINE_RE.match(line.strip()):
+            continue
         for bp, regex in compiled:
             for match in regex.finditer(line):
                 violations.append(
@@ -238,6 +242,8 @@ def _check_banned_phrases(lines: list[str], contract: VoiceContract) -> list[Lin
         for phrase in contract.banned_phrases
     ]
     for line_no, line in enumerate(lines, start=1):
+        if _IMAGE_LINE_RE.match(line.strip()):
+            continue
         for phrase, regex in compiled:
             for match in regex.finditer(line):
                 violations.append(

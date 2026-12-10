@@ -16,17 +16,33 @@ import {
   Undo2,
   X,
   Loader2,
+  Image as ImageIcon,
+  Download,
 } from 'lucide-react';
 import { api } from '../api';
-import { markdownToSubstackHtml } from '../markdown';
+import {
+  copyImageUrlToClipboard,
+  embedCoverInMarkdown,
+  extractEmbeddedCover,
+  markdownToPreviewHtml,
+  markdownToSubstackHtml,
+} from '../markdown';
 
-export default function EditorialStudio({ seedDraft, onClearSeed }) {
+export default function EditorialStudio({
+  seedDraft,
+  onClearSeed,
+  openDraftRequest,
+  onClearOpenDraft,
+}) {
   const [drafts, setDrafts] = useState([]);
   const [activeFile, setActiveFile] = useState('');
   const [text, setText] = useState('');
   const [lintReport, setLintReport] = useState(null);
   const [preview, setPreview] = useState(false);
   const [copiedHtml, setCopiedHtml] = useState(false);
+  const [copiedCover, setCopiedCover] = useState(false);
+  const [covers, setCovers] = useState([]);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [banInput, setBanInput] = useState('');
   const [newFilename, setNewFilename] = useState('');
@@ -59,7 +75,24 @@ export default function EditorialStudio({ seedDraft, onClearSeed }) {
 
   useEffect(() => {
     refreshDrafts();
+    api
+      .listImages()
+      .then((res) => setCovers(res.generated || []))
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (openDraftRequest?.filename) {
+      refreshDrafts(openDraftRequest.filename).then(() => {
+        if (openDraftRequest.preview) {
+          setPreview(true);
+        }
+        setSavedNotice('Cover embedded');
+        setTimeout(() => setSavedNotice(''), 2500);
+      });
+      if (onClearOpenDraft) onClearOpenDraft();
+    }
+  }, [openDraftRequest]);
 
   useEffect(() => {
     if (seedDraft) {
@@ -259,7 +292,38 @@ export default function EditorialStudio({ seedDraft, onClearSeed }) {
     setTimeout(() => setCopiedHtml(false), 2200);
   }
 
-  const previewHtml = useMemo(() => markdownToSubstackHtml(text), [text]);
+  async function handleCopyCover() {
+    if (!embeddedCover) return;
+    try {
+      await copyImageUrlToClipboard(embeddedCover.url);
+      setCopiedCover(true);
+      setSavedNotice('Cover copied — press Ctrl+V in Substack');
+      setTimeout(() => {
+        setCopiedCover(false);
+        setSavedNotice('');
+      }, 2800);
+    } catch {
+      setSavedNotice('Use Download icon to save cover');
+      setTimeout(() => setSavedNotice(''), 2800);
+    }
+  }
+
+  async function handleEmbedCover(img) {
+    const titleLine = text.split('\n').find((ln) => ln.startsWith('# '));
+    const alt = titleLine ? `Cover: ${titleLine.slice(2).trim()}` : `Cover: ${img.filename}`;
+    pushHistory('before embedding cover');
+    const updated = embedCoverInMarkdown(text, img.url, alt);
+    setText(updated);
+    setCoverPickerOpen(false);
+    if (activeFile) {
+      await api.saveDraft(activeFile, updated);
+    }
+    setSavedNotice(`Embedded ${img.filename}`);
+    setTimeout(() => setSavedNotice(''), 2500);
+  }
+
+  const embeddedCover = useMemo(() => extractEmbeddedCover(text), [text]);
+  const previewHtml = useMemo(() => markdownToPreviewHtml(text), [text]);
   const violations = lintReport?.violations || [];
   const bounds = lintReport?.target_bounds || [10, 17.5];
   const avgWords = lintReport?.avg_sentence_words ?? 0;
@@ -368,9 +432,43 @@ export default function EditorialStudio({ seedDraft, onClearSeed }) {
             </button>
             <button
               type="button"
+              onClick={() => setCoverPickerOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-paper)] text-xs font-medium cursor-pointer"
+              title="Insert or swap a generated cover image in this draft"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              Cover
+            </button>
+            {embeddedCover && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopyCover}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-cobalt)]/40 bg-[var(--color-cobalt)]/10 text-[var(--color-cobalt)] text-xs font-medium cursor-pointer"
+                  title="Copy embedded cover image to clipboard, then Ctrl+V inside Substack"
+                >
+                  {copiedCover ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--color-sage)]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedCover ? 'Cover Copied' : 'Copy Cover'}
+                </button>
+                <a
+                  href={embeddedCover.url}
+                  download={embeddedCover.filename}
+                  className="inline-flex items-center justify-center p-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-paper)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+                  title={`Download ${embeddedCover.filename}`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </a>
+              </>
+            )}
+            <button
+              type="button"
               onClick={handleCopySubstackHtml}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-paper)] text-xs font-medium cursor-pointer"
-              title="Copy formatted HTML for Substack"
+              title="Copy formatted HTML for Substack body (H3/H4 headings, no duplicate title)"
             >
               {copiedHtml ? (
                 <Check className="w-3.5 h-3.5 text-[var(--color-sage)]" />
@@ -389,6 +487,49 @@ export default function EditorialStudio({ seedDraft, onClearSeed }) {
             </button>
           </div>
         </div>
+
+        {/* Cover Picker Drawer */}
+        {coverPickerOpen && (
+          <div className="p-3.5 bg-[var(--color-parchment)]/80 border-b border-[var(--color-border)] space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[var(--color-ink)]">
+                Click a generated cover to embed at the top of this draft
+              </span>
+              <button
+                type="button"
+                onClick={() => setCoverPickerOpen(false)}
+                className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {covers.length === 0 ? (
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                No generated covers yet. Create one in the Cover Studio tab.
+              </p>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {covers.map((img) => (
+                  <button
+                    key={img.filename}
+                    type="button"
+                    onClick={() => handleEmbedCover(img)}
+                    className="text-left rounded-xl overflow-hidden border border-[var(--color-border)] hover:border-[var(--color-cobalt)] bg-[var(--color-paper)] transition cursor-pointer"
+                  >
+                    <img
+                      src={img.url}
+                      alt={img.filename}
+                      className="w-full aspect-[3/2] object-cover"
+                    />
+                    <div className="px-2 py-1 text-[10px] font-[var(--font-mono)] truncate text-[var(--color-ink-muted)]">
+                      {img.filename}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Highlight-to-Comment Prompt Bar */}
         {!preview && selection && !composerOpen && (

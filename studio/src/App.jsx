@@ -19,6 +19,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('studio');
   const [overview, setOverview] = useState(null);
   const [seedDraft, setSeedDraft] = useState(null);
+  const [openDraftRequest, setOpenDraftRequest] = useState(null);
 
   useEffect(() => {
     api.overview().then(setOverview).catch(() => {});
@@ -26,6 +27,11 @@ export default function App() {
 
   function handleOpenIdeaInStudio(idea) {
     setSeedDraft(idea);
+    setActiveTab('studio');
+  }
+
+  function handleOpenDraftInStudio(filename, options = {}) {
+    setOpenDraftRequest({ filename, preview: Boolean(options.preview), ts: Date.now() });
     setActiveTab('studio');
   }
 
@@ -80,9 +86,16 @@ export default function App() {
         {activeTab === 'inbox' && <CaptureInbox onOpenInStudio={handleOpenIdeaInStudio} />}
         {activeTab === 'radar' && <InspirationRadar onOpenInStudio={handleOpenIdeaInStudio} />}
         {activeTab === 'studio' && (
-          <EditorialStudio seedDraft={seedDraft} onClearSeed={() => setSeedDraft(null)} />
+          <EditorialStudio
+            seedDraft={seedDraft}
+            onClearSeed={() => setSeedDraft(null)}
+            openDraftRequest={openDraftRequest}
+            onClearOpenDraft={() => setOpenDraftRequest(null)}
+          />
         )}
-        {activeTab === 'covers' && <CoverStudio />}
+        {activeTab === 'covers' && (
+          <CoverStudio onOpenDraftInStudio={handleOpenDraftInStudio} />
+        )}
         {activeTab === 'memory' && <StanceMemory onOpenInStudio={handleOpenIdeaInStudio} />}
       </main>
     </div>

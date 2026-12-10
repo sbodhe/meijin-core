@@ -199,3 +199,15 @@ def test_lint_file_handles_cp1252_windows_encoding(tmp_path: Path) -> None:
     )
     violations = lint_file(cp1252_draft, contract)
     assert any(v.rule_id == "no_em_dash" for v in violations)
+
+
+def test_linter_ignores_embedded_markdown_cover_images() -> None:
+    contract = default_voice_contract()
+    draft = (
+        "# When Output Is Cheap\n\n"
+        "![Cover: landscape -- robust](/api/images/file/generated/part4_option_a_indigo.jpg)\n\n"
+        "Teams doubled quarterly product launches, yet annual customer retention barely budged.\n\n"
+        "Ask which concrete customer bottleneck actually shrank after that software "
+        "release landed.\n"
+    )
+    assert lint_text(draft, contract) == []
