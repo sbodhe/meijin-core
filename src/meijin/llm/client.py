@@ -351,11 +351,11 @@ class LLMClient:
         }
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{active_model}:generateContent?key={api_key}"
+            f"{active_model}:generateContent"
         )
 
         async with httpx.AsyncClient(timeout=120.0) as http:
-            resp = await http.post(url, json=payload)
+            resp = await http.post(url, json=payload, headers={"x-goog-api-key": api_key})
             if resp.status_code >= 400:
                 raise RuntimeError(
                     f"Gemini image API error {resp.status_code}: {resp.text[:400]}"
@@ -419,11 +419,11 @@ class LLMClient:
         }
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{active_model}:generateContent?key={api_key}"
+            f"{active_model}:generateContent"
         )
 
         async with httpx.AsyncClient(timeout=120.0) as http:
-            resp = await http.post(url, json=payload)
+            resp = await http.post(url, json=payload, headers={"x-goog-api-key": api_key})
             if resp.status_code >= 400:
                 raise RuntimeError(
                     f"Gemini transcription API error {resp.status_code}: {resp.text[:400]}"

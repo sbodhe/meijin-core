@@ -13,3 +13,8 @@ dist/
 build/
 studio/node_modules/
 studio/dist/
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
