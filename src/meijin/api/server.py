@@ -13,7 +13,7 @@ from typing import Any, Literal
 import yaml
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,7 +26,7 @@ from meijin.editor.formatter import polish_article_deterministic, polish_article
 from meijin.editor.reviser import InlineComment, revise_draft_with_comments
 from meijin.graphs.attribution_graph import _compute_group_lift
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR
-from meijin.graphs.stance_graph import run_stance_graph
+from meijin.graphs.stance_graph import DEFAULT_CONFLICT_SIMILARITY, run_stance_graph
 from meijin.ingest.rss import FetchBytesFn, attach_stance_matches, fetch_feed_articles
 from meijin.linters.voice_linter import (
     DEFAULT_CONTRACT_PATH,
@@ -91,7 +91,7 @@ class DraftSaveRequest(BaseModel):
 
 class DraftPublishRequest(BaseModel):
     content: str | None = None
-    similarity_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
+    similarity_threshold: float = Field(default=DEFAULT_CONFLICT_SIMILARITY, ge=0.0, le=1.0)
 
 
 class ImageGenerateRequest(BaseModel):
@@ -477,7 +477,9 @@ def create_app(
             draft_text=content,
             citations=[],
         )
-        threshold = req.similarity_threshold if req is not None else 0.80
+        threshold = (
+            req.similarity_threshold if req is not None else DEFAULT_CONFLICT_SIMILARITY
+        )
         try:
             result = await run_stance_graph(
                 run_id=run_id,
@@ -950,7 +952,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Relationship not found.")
         return updated
 
-    # Serve built React Studio bundle when available
+    # Serve built React Studio bundle when available; otherwise show a helpful setup page
     dist_path = Path(studio_dist_dir)
     if dist_path.exists() and (dist_path / "index.html").exists():
         assets_dir = dist_path / "assets"
@@ -961,5 +963,28 @@ def create_app(
         def serve_spa(full_path: str) -> FileResponse:
             _ = full_path
             return FileResponse(dist_path / "index.html")
+    else:
+
+        @app.get("/", response_class=HTMLResponse)
+        def studio_not_built_page() -> HTMLResponse:
+            return HTMLResponse(
+                content=(
+                    "<!doctype html><html><head><meta charset='utf-8'>"
+                    "<title>Meijin Studio Setup</title>"
+                    "<style>body{font-family:system-ui,sans-serif;background:#f6efe2;"
+                    "color:#2a211b;max-width:680px;margin:64px auto;padding:0 24px;"
+                    "line-height:1.6}code,pre{background:#fbf7ef;border:1px solid #dfd3be;"
+                    "border-radius:8px}code{padding:2px 6px}pre{padding:14px 16px;"
+                    "overflow-x:auto}a{color:#234785}</style></head><body>"
+                    "<h1>Meijin Studio API is running</h1>"
+                    "<p>The local FastAPI backend is live, but the React UI bundle "
+                    "(<code>studio/dist</code>) has not been built yet on this clone.</p>"
+                    "<pre>cd studio\nnpm ci\nnpm run build\ncd ..\nuv run meijin studio</pre>"
+                    "<p>Meanwhile, inspect the live API directly: "
+                    "<a href='/docs'>Interactive API Docs (/docs)</a> &middot; "
+                    "<a href='/api/overview'>System Overview (/api/overview)</a></p>"
+                    "</body></html>"
+                )
+            )
 
     return app

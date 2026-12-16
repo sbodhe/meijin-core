@@ -452,6 +452,101 @@ class Database:
             )
             return cursor.rowcount > 0
 
+    def commit_stance_publish(
+        self,
+        *,
+        run_id: str,
+        new_stances: list[dict[str, Any]],
+        edges: list[dict[str, Any]],
+        evolved_stance_ids: list[str],
+    ) -> tuple[bool, list[dict[str, Any]]]:
+        """Atomically commit stances, edges, status transitions, and published flag in one tx.
+
+        Returns (committed, created_edges). If the draft_run was already marked published,
+        performs zero writes and returns (False, []).
+        """
+        now = _utc_now_iso()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT status FROM draft_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Draft run not found: {run_id}")
+            if str(row["status"]) == "published":
+                return False, []
+
+            for st in new_stances:
+                embedding = st["embedding"]
+                emb_bytes = (
+                    embedding if isinstance(embedding, bytes) else serialize_embedding(embedding)
+                )
+                conn.execute(
+                    """
+                    INSERT INTO stances (
+                        id, topic_cluster, position_summary, embedding,
+                        status, first_published_at, last_referenced_at
+                    )
+                    VALUES (?, ?, ?, ?, 'active', ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        topic_cluster = excluded.topic_cluster,
+                        position_summary = excluded.position_summary,
+                        embedding = excluded.embedding,
+                        status = excluded.status,
+                        last_referenced_at = excluded.last_referenced_at
+                    """,
+                    (
+                        st["id"],
+                        st["topic_cluster"],
+                        st["position_summary"],
+                        emb_bytes,
+                        now,
+                        now,
+                    ),
+                )
+
+            created_edges: list[dict[str, Any]] = []
+            for edge in edges:
+                conn.execute(
+                    """
+                    INSERT INTO stance_edges (
+                        source_stance_id, target_stance_id, relation, post_id, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        edge["source_stance_id"],
+                        edge["target_stance_id"],
+                        edge["relation"],
+                        run_id,
+                        now,
+                    ),
+                )
+                created_edges.append(
+                    {
+                        "source_stance_id": edge["source_stance_id"],
+                        "target_stance_id": edge["target_stance_id"],
+                        "relation": edge["relation"],
+                        "post_id": run_id,
+                        "created_at": now,
+                    }
+                )
+
+            for prior_id in evolved_stance_ids:
+                conn.execute(
+                    """
+                    UPDATE stances
+                    SET status = 'evolved', last_referenced_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, prior_id),
+                )
+
+            conn.execute(
+                "UPDATE draft_runs SET status = 'published' WHERE run_id = ?",
+                (run_id,),
+            )
+            return True, created_edges
+
     # ------------------------------------------------------------------
     # Telemetry CRUD
     # ------------------------------------------------------------------

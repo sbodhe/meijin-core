@@ -14,6 +14,7 @@ from evals.graders import (
     ProfileEvalSummary,
     aggregate_profile_summary,
     grade_compile_case,
+    grade_failed_case,
     render_benchmark_table,
 )
 from meijin.graphs.compile_graph import TargetFormat, run_compile_graph
@@ -174,12 +175,31 @@ async def run_eval_suite(
     fast_model: str | None = None,
     frontier_model: str | None = None,
     limit: int | None = None,
+    results_path: Path | str | None = None,
 ) -> tuple[list[ProfileEvalSummary], str]:
-    """Run Graph A across all dataset inputs and voice contracts, returning summaries and table."""
+    """Run Graph A across all dataset inputs and contracts, isolating per-case errors."""
     input_files, contract_files = discover_dataset(dataset_dir)
     if limit is not None and limit > 0:
         input_files = input_files[:limit]
     summaries: list[ProfileEvalSummary] = []
+    all_case_records: list[dict[str, Any]] = []
+    out_file = Path(results_path) if results_path is not None else None
+
+    def _persist_incremental() -> None:
+        if out_file is None:
+            return
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_text(
+            json.dumps(
+                {
+                    "mode": mode,
+                    "summaries": [s.model_dump(mode="json") for s in summaries],
+                    "cases": all_case_records,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
     with tempfile.TemporaryDirectory(prefix="meijin-eval-") as tmp_dir:
         tmp_root = Path(tmp_dir)
@@ -206,25 +226,36 @@ async def run_eval_suite(
                         frontier_model=frontier_model,
                     )
 
-                result = await run_compile_graph(
-                    source=parsed,
-                    contract=contract,
-                    target_format=target_format,
-                    db=db,
-                    llm_client=llm_client,
-                    drafts_dir=drafts_dir,
-                )
-                cases.append(
-                    grade_compile_case(
+                try:
+                    result = await run_compile_graph(
+                        source=parsed,
+                        contract=contract,
+                        target_format=target_format,
+                        db=db,
+                        llm_client=llm_client,
+                        drafts_dir=drafts_dir,
+                    )
+                    graded = grade_compile_case(
                         profile_name=profile_name,
                         input_name=input_path.name,
                         result=result,
                         source_text=parsed.raw_text,
                         contract=contract,
                     )
-                )
+                except Exception as exc:
+                    graded = grade_failed_case(
+                        profile_name=profile_name,
+                        input_name=input_path.name,
+                        error=str(exc),
+                        token_cost_usd=llm_client.cost_tracker.total_cost_usd,
+                    )
+
+                cases.append(graded)
+                all_case_records.append(graded.model_dump(mode="json"))
+                _persist_incremental()
 
             summaries.append(aggregate_profile_summary(profile_name, cases))
+            _persist_incremental()
 
     table = render_benchmark_table(summaries)
     return summaries, table

@@ -1,0 +1,88 @@
+# Human-labeled benchmark for Graph B longitudinal stance memory & conflict resolution.
+# Tests 5 regimes:
+#   1. supports       (reinforces existing stance -> prior stays active)
+#   2. refines        (sharpens / adds operating condition -> prior becomes evolved)
+#   3. contradicts    (reverses earlier claim in same context -> prior becomes evolved)
+#   4. context_scoped (different operating contexts -> MUST NOT classify as contradicts)
+#   5. double_evolution (A -> B -> C across two sequential updates -> A=evolved, B=evolved, C=active)
+
+cases:
+  - id: supports_local_sqlite
+    category: supports
+    existing_position: "Local SQLite with sqlite-vec eliminates Docker overhead for single-user AI tools."
+    new_position: "Running sqlite-vec inside a single local SQLite file keeps personal knowledge tools fast and container-free."
+    expected_relation: supports
+    expected_prior_status: active
+
+  - id: supports_deterministic_first
+    category: supports
+    existing_position: "Deterministic regex and cadence linters should filter drafts before invoking paid LLM critics."
+    new_position: "Running pure Python voice checks ahead of model judges cuts wasted tokens and catches formatting drift reliably."
+    expected_relation: supports
+    expected_prior_status: active
+
+  - id: refines_vertical_ai_translators
+    category: refines
+    existing_position: "Vertical AI products require product leaders who translate between domain experts and engineers."
+    new_position: "Vertical AI succeeds when teams identify rare domain experts with systems thinking who can express domain rules as model-legible abstractions."
+    expected_relation: refines
+    expected_prior_status: evolved
+
+  - id: refines_engineering_value
+    category: refines
+    existing_position: "As AI automates routine coding, an engineer's primary value shifts from speed to problem definition."
+    new_position: "In AI-accelerated workflows, senior engineering value shifts specifically to spotting systemic failure modes and codifying domain invariants into automated checks."
+    expected_relation: refines
+    expected_prior_status: evolved
+
+  - id: refines_agent_governance
+    category: refines
+    existing_position: "State-changing AI agents require execution previews, approvals, and rollback capabilities."
+    new_position: "Give AI agents high agency to explore solutions independently while strictly gating authority over high-stakes production mutations behind human approval."
+    expected_relation: refines
+    expected_prior_status: evolved
+
+  - id: contradicts_prompt_only_critics
+    category: contradicts
+    existing_position: "Prompt-only LLM critics are sufficient for enforcing brand voice and eliminating AI tropes."
+    new_position: "Prompt-only LLM critics are unreliable for enforcing style rules and must be replaced by deterministic Python pre-linters."
+    expected_relation: contradicts
+    expected_prior_status: evolved
+
+  - id: contradicts_pr_volume_metric
+    category: contradicts
+    existing_position: "Pull request volume and feature launch counts are reliable leading indicators of AI engineering ROI."
+    new_position: "Pull request volume and launch counts stop measuring AI ROI once output becomes cheap; leaders must evaluate customer outcomes and avoided rework instead."
+    expected_relation: contradicts
+    expected_prior_status: evolved
+
+  - id: contradicts_large_mcp_surface
+    category: contradicts
+    existing_position: "Exposing every database table and workflow action as an MCP tool maximizes agent flexibility."
+    new_position: "Exposing dozens of stateful MCP tools bloats context schemas and degrades tool selection; keep MCP surfaces narrow and read/lint-focused."
+    expected_relation: contradicts
+    expected_prior_status: evolved
+
+  - id: context_scoped_sqlite_vs_postgres
+    category: context_scoped
+    existing_position: "Use single-file SQLite with sqlite-vec for local single-user developer tools to eliminate container ops."
+    new_position: "Use managed Postgres with pgvector for multi-tenant SaaS applications requiring concurrent write isolation across thousands of workspaces."
+    allowed_relations: [supports, refines]
+    forbidden_relations: [contradicts]
+
+  - id: context_scoped_llm_vs_rules
+    category: context_scoped
+    existing_position: "Use deterministic statistical thresholds for safety-critical industrial monitoring where auditability is mandatory."
+    new_position: "Use LLMs with domain context for open-ended customer support synthesis where human operators review the draft before sending."
+    allowed_relations: [supports, refines]
+    forbidden_relations: [contradicts]
+
+double_evolution_chains:
+  - id: double_evolution_voice_checking
+    topic_cluster: voice-enforcement
+    steps:
+      - "Use a single frontier LLM prompt with style examples to preserve author voice."
+      - "Pair a regex voice linter with an LLM rubric critic so banned phrases never slip through."
+      - "Run deterministic voice linting first, execute parallel rubric and grounding verifiers only on lint-clean drafts, and hard-cap retries at 3."
+    expected_relations: [refines, refines]
+    expected_final_statuses: [evolved, evolved, active]

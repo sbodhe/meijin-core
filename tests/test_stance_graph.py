@@ -257,3 +257,175 @@ def test_compile_graph_stance_check_injects_repetition_and_evolution_hooks(
     assert "repetition" in kinds
     assert "evolution_hook" in kinds
     assert "STANCE MEMORY GUIDANCE" in draft_prompts[0]
+
+
+def test_partial_llm_failure_leaves_zero_corrupted_stances_and_retry_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "store.db")
+    db.migrate()
+    db.upsert_stance(
+        stance_id="st-base",
+        topic_cluster="evals",
+        position_summary="Manual spot checks are enough for LLM prompts.",
+        embedding=[1.0, 0.0, 0.0],
+        status="active",
+    )
+    db.save_draft_run(
+        run_id="run-atomic",
+        source_hash="hash-atomic",
+        status="passed",
+        draft_text="Automated deterministic graders must run before every model release.",
+        citations=[],
+    )
+
+    fail_classify = True
+
+    async def flaky_completion(**kwargs: Any) -> dict[str, Any]:
+        system = kwargs["messages"][0]["content"].lower()
+        if "extract 1-3 clear" in system:
+            return _json_resp(
+                {
+                    "stances": [
+                        {
+                            "topic_cluster": "evals",
+                            "position_summary": (
+                                "Automated deterministic graders must replace manual spot checks."
+                            ),
+                        },
+                        {
+                            "topic_cluster": "cost-tracking",
+                            "position_summary": "Track per-artifact USD cost on every eval run.",
+                        },
+                    ]
+                }
+            )
+        if fail_classify:
+            raise RuntimeError("Simulated mid-flight provider crash")
+        return _json_resp(
+            {"relation": "contradicts", "rationale": "Replaces manual spot checks."}
+        )
+
+    async def fake_embedding(**kwargs: Any) -> dict[str, Any]:
+        text = kwargs["input"][0]
+        if "graders" in text:
+            return _embed_resp([0.99, 0.05, 0.0])
+        return _embed_resp([0.0, 1.0, 0.0])
+
+    client = LLMClient(completion_fn=flaky_completion, embedding_fn=fake_embedding)
+
+    # First attempt crashes mid-flight during conflict classification
+    try:
+        asyncio.run(run_stance_graph(run_id="run-atomic", db=db, llm_client=client))
+        raise AssertionError("Expected RuntimeError on mid-flight LLM failure")
+    except RuntimeError:
+        pass
+
+    # Verify ZERO partial mutations leaked into SQLite
+    assert len(db.list_stances()) == 1
+    assert db.get_stance("st-base")["status"] == "active"
+    assert db.list_stance_edges() == []
+    assert db.get_draft_run("run-atomic")["status"] == "passed"
+
+    # Now provider recovers -> atomic commit succeeds cleanly
+    fail_classify = False
+    ok = asyncio.run(run_stance_graph(run_id="run-atomic", db=db, llm_client=client))
+    assert ok.already_published is False
+    assert len(ok.stances_created) == 2
+    assert ok.evolved_stance_ids == ["st-base"]
+    assert db.get_stance("st-base")["status"] == "evolved"
+    assert db.get_draft_run("run-atomic")["status"] == "published"
+
+    # Re-running publish on the same run_id is strictly idempotent (0 duplicates)
+    again = asyncio.run(run_stance_graph(run_id="run-atomic", db=db, llm_client=client))
+    assert again.already_published is True
+    assert again.stances_created == []
+    assert len(db.list_stances()) == 3
+
+
+def test_double_evolution_marks_both_earlier_stances_evolved(tmp_path: Path) -> None:
+    db = Database(tmp_path / "store.db")
+    db.migrate()
+    for idx, text in enumerate(
+        [
+            "Use pure prompts for voice checking.",
+            "Use regex linting plus LLM rubric checks.",
+            "Use deterministic pre-linting, parallel grounding, and bounded retries.",
+        ],
+        start=1,
+    ):
+        db.save_draft_run(
+            run_id=f"run-e{idx}",
+            source_hash=f"h-{idx}",
+            status="passed",
+            draft_text=text,
+            citations=[],
+        )
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        system = kwargs["messages"][0]["content"].lower()
+        user = kwargs["messages"][1]["content"]
+        if "extract 1-3 clear" in system:
+            summary = user.split("PUBLISHED DRAFT:\n")[1].split("\n\n")[0].strip()
+            return _json_resp(
+                {"stances": [{"topic_cluster": "voice-eval", "position_summary": summary}]}
+            )
+        return _json_resp({"relation": "refines", "rationale": "Sharpens prior stance."})
+
+    async def fake_embedding(**kwargs: Any) -> dict[str, Any]:
+        return _embed_resp([0.99, 0.1, 0.0])
+
+    client = LLMClient(completion_fn=fake_completion, embedding_fn=fake_embedding)
+    r1 = asyncio.run(run_stance_graph(run_id="run-e1", db=db, llm_client=client))
+    r2 = asyncio.run(run_stance_graph(run_id="run-e2", db=db, llm_client=client))
+    r3 = asyncio.run(run_stance_graph(run_id="run-e3", db=db, llm_client=client))
+
+    s1, s2, s3 = r1.stances_created[0], r2.stances_created[0], r3.stances_created[0]
+    assert db.get_stance(s1)["status"] == "evolved"
+    assert db.get_stance(s2)["status"] == "evolved"
+    assert db.get_stance(s3)["status"] == "active"
+    assert len(db.list_stance_edges()) == 2
+
+
+def test_hybrid_topic_cluster_recall_catches_paradigm_shift_below_080(tmp_path: Path) -> None:
+    """When vocabulary shifts on the same topic (cos ~0.72), hybrid recall still links evolution."""
+    db = Database(tmp_path / "store.db")
+    db.migrate()
+    db.upsert_stance(
+        stance_id="st-v1",
+        topic_cluster="voice-enforcement",
+        position_summary="Use a single frontier prompt with style examples to preserve voice.",
+        embedding=[1.0, 0.0, 0.0],
+        status="active",
+    )
+    db.save_draft_run(
+        run_id="run-v2",
+        source_hash="h-v2",
+        status="passed",
+        draft_text="Pair a regex voice linter with an LLM rubric critic.",
+        citations=[],
+    )
+
+    async def fake_completion(**kwargs: Any) -> dict[str, Any]:
+        system = kwargs["messages"][0]["content"].lower()
+        if "extract 1-3 clear" in system:
+            return _json_resp(
+                {
+                    "stances": [
+                        {
+                            "topic_cluster": "voice-enforcement",
+                            "position_summary": "Pair a regex voice linter with an LLM critic.",
+                        }
+                    ]
+                }
+            )
+        return _json_resp({"relation": "refines", "rationale": "Moves from prompts to linter."})
+
+    async def fake_embedding(**kwargs: Any) -> dict[str, Any]:
+        # Cosine similarity with [1.0, 0.0, 0.0] is ~0.72 (< 0.80, >= 0.65)
+        return _embed_resp([0.72, 0.694, 0.0])
+
+    client = LLMClient(completion_fn=fake_completion, embedding_fn=fake_embedding)
+    res = asyncio.run(run_stance_graph(run_id="run-v2", db=db, llm_client=client))
+    assert res.evolved_stance_ids == ["st-v1"]
+    assert db.get_stance("st-v1")["status"] == "evolved"

@@ -95,6 +95,12 @@ def test_studio_api_overview_lint_polish_and_ban_phrase(tmp_path: Path) -> None:
     assert overview.status_code == 200
     assert overview.json()["reference_images"] == 1
 
+    # Fresh clone without studio/dist serves a clean onboarding page instead of 404 JSON
+    landing = client.get("/")
+    assert landing.status_code == 200
+    assert "npm run build" in landing.text
+    assert "/docs" in landing.text
+
     lint_res = client.post(
         "/api/lint",
         json={"text": "We leverage robust tools — delivering value nobody asked for."},

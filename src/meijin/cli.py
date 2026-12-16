@@ -9,6 +9,7 @@ from typing import Annotated, Literal, cast
 import typer
 
 from evals.run_evals import EvalMode, run_eval_suite
+from evals.stance_eval import DEFAULT_STANCE_BENCHMARK_PATH, run_stance_benchmark
 from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
 from meijin.graphs.attribution_graph import format_lift_table, run_attribution_graph
 from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR, TargetFormat, run_compile_graph
@@ -248,6 +249,10 @@ def run_eval(
         int | None,
         typer.Option("--limit", help="Optional max number of dataset inputs per contract."),
     ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Optional JSON path to persist per-case results."),
+    ] = None,
 ) -> None:
     """Run automated eval harness over evals/datasets/ and print Markdown benchmark table."""
     if format_ not in _VALID_FORMATS:
@@ -266,6 +271,43 @@ def run_eval(
             fast_model=fast_model,
             frontier_model=frontier_model,
             limit=limit,
+            results_path=output,
+        )
+    )
+    typer.echo(table)
+
+
+@app.command("eval-stances")
+def eval_stances(
+    benchmark: Annotated[
+        Path,
+        typer.Option(
+            "--benchmark",
+            exists=True,
+            file_okay=True,
+            dir_okay=False,
+            help="Path to labeled stance_benchmark.yaml.",
+        ),
+    ] = DEFAULT_STANCE_BENCHMARK_PATH,
+    mode: Annotated[
+        str,
+        typer.Option("--mode", help="Evaluation mode: mock (offline) or live (LiteLLM API)."),
+    ] = "mock",
+    fast_model: Annotated[
+        str | None,
+        typer.Option("--fast-model", help="Override fast LiteLLM model for live eval."),
+    ] = None,
+) -> None:
+    """Run labeled stance-memory classification and double-evolution benchmark."""
+    if mode not in ("mock", "live"):
+        typer.echo("Error: Invalid --mode. Choose 'mock' or 'live'.", err=True)
+        raise typer.Exit(code=2)
+
+    _, table = asyncio.run(
+        run_stance_benchmark(
+            benchmark_path=benchmark,
+            mode=cast(EvalMode, mode),
+            fast_model=fast_model,
         )
     )
     typer.echo(table)
@@ -434,6 +476,12 @@ def studio(
 
     from meijin.api.server import create_app
 
+    if not (Path("studio/dist/index.html")).exists():
+        typer.echo(
+            "Note: studio/dist/index.html is not built yet. "
+            "Run `cd studio && npm ci && npm run build` for the web UI, "
+            f"or browse the live API at http://{host}:{port}/docs"
+        )
     typer.echo(f"Starting Meijin Studio at http://{host}:{port}")
     uvicorn.run(create_app(db_path=db_path, contract_path=contract), host=host, port=port)
 
