@@ -24,8 +24,39 @@ def _make_test_app(tmp_path: Path) -> TestClient:
 
     async def fake_completion(**kwargs: Any) -> dict[str, Any]:
         sys_msg = kwargs["messages"][0]["content"].lower()
-        if "extract 1-3 atomic" in sys_msg or "stance" in sys_msg:
+        if "extract verifiable atomic claims" in sys_msg:
             payload: dict[str, Any] = {
+                "claims": [
+                    {
+                        "id": "clm-1",
+                        "source_id": "src-1",
+                        "claim_text": (
+                            "Teams doubled quarterly launches while retention stayed flat."
+                        ),
+                        "exact_quote": (
+                            "Teams doubled quarterly launches while customer retention stayed flat."
+                        ),
+                        "char_offset": 0,
+                        "confidence": 0.98,
+                    }
+                ]
+            }
+        elif "drafting publishable content" in sys_msg:
+            payload = {
+                "draft_text": (
+                    "Teams doubled quarterly launches while customer retention stayed flat "
+                    "across accounts.\n\n"
+                    "Leaders should measure real customer outcomes instead of counting "
+                    "weekly shipments.\n"
+                ),
+                "citations": [{"claim_id": "clm-1", "excerpt": "doubled quarterly launches"}],
+            }
+        elif "voice rubric critic" in sys_msg:
+            payload = {"score": 0.92, "feedback": []}
+        elif "fact-grounding verifier" in sys_msg:
+            payload = {"passed": True, "cited_claim_ids": ["clm-1"], "ungrounded_claims": []}
+        elif "extract 1-3 clear" in sys_msg:
+            payload = {
                 "stances": [
                     {
                         "topic_cluster": "ai-impact-metrics",
@@ -431,3 +462,32 @@ def test_studio_api_publish_draft_syncs_stances_and_is_idempotent(tmp_path: Path
     pub_again = client.post("/api/drafts/part4.md/publish", json={"content": content})
     assert pub_again.status_code == 200
     assert pub_again.json()["already_published"] is True
+
+
+def test_studio_api_compile_draft_in_place_and_as_companion_note(tmp_path: Path) -> None:
+    client = _make_test_app(tmp_path)
+    outline = (
+        "# When Output Is Cheap\n\n"
+        "Teams doubled quarterly launches while customer retention stayed flat.\n"
+    )
+    client.put("/api/drafts/ep1.md", json={"content": outline})
+
+    compiled = client.post(
+        "/api/drafts/ep1.md/compile",
+        json={"content": outline, "target_format": "long_post", "save_as_new_file": False},
+    )
+    assert compiled.status_code == 200
+    body = compiled.json()
+    assert body["filename"] == "ep1.md"
+    assert body["status"] == "passed"
+    assert body["citations_count"] == 1
+    assert body["draft_text"].startswith("# When Output Is Cheap")
+
+    # Companion Substack Note saves into a separate file without overwriting ep1.md
+    note = client.post(
+        "/api/drafts/ep1.md/compile",
+        json={"content": outline, "target_format": "short_post", "save_as_new_file": True},
+    )
+    assert note.status_code == 200
+    assert note.json()["filename"] == "ep1_note.md"
+    assert client.get("/api/drafts/ep1_note.md").status_code == 200

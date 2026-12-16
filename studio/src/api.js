@@ -78,6 +78,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content }),
     }),
+  compileDraft: (filename, payload) =>
+    request(`/api/drafts/${encodeURIComponent(filename)}/compile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   getStances: (q = '') =>
     request(q ? `/api/stances?q=${encodeURIComponent(q)}` : '/api/stances'),
   getTelemetry: () => request('/api/telemetry'),

@@ -48,6 +48,12 @@ export default function EditorialStudio({
   const [publishing, setPublishing] = useState(false);
   const [publishResult, setPublishResult] = useState(null);
   const [publishError, setPublishError] = useState('');
+  const [compileOpen, setCompileOpen] = useState(false);
+  const [compileFormat, setCompileFormat] = useState('long_post');
+  const [compileAsNew, setCompileAsNew] = useState(false);
+  const [compiling, setCompiling] = useState(false);
+  const [compileReport, setCompileReport] = useState(null);
+  const [compileError, setCompileError] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
   const [banInput, setBanInput] = useState('');
   const [newFilename, setNewFilename] = useState('');
@@ -239,6 +245,9 @@ export default function EditorialStudio({
     setReviseError('');
     setPublishResult(null);
     setPublishError('');
+    setCompileReport(null);
+    setCompileError('');
+    setCompileOpen(false);
   }
 
   async function handleSave() {
@@ -269,6 +278,38 @@ export default function EditorialStudio({
       setPublishError(err.message || 'Could not sync stances for this draft.');
     } finally {
       setPublishing(false);
+    }
+  }
+
+  async function handleCompileDraft() {
+    if (!activeFile || compiling || !text.trim()) return;
+    setCompiling(true);
+    setCompileError('');
+    setCompileReport(null);
+    try {
+      const res = await api.compileDraft(activeFile, {
+        content: text,
+        target_format: compileFormat,
+        save_as_new_file: compileAsNew,
+      });
+      if (!compileAsNew) {
+        pushHistory('before Draft with AI');
+        setText(res.draft_text);
+      } else {
+        setActiveFile(res.filename);
+        setText(res.draft_text);
+      }
+      setCompileReport(res);
+      setCompileOpen(false);
+      await refreshDrafts(res.filename);
+      setSavedNotice(
+        `Drafted (${res.citations_count} grounded claims, $${res.token_cost_usd.toFixed(4)})`
+      );
+      setTimeout(() => setSavedNotice(''), 4000);
+    } catch (err) {
+      setCompileError(err.message || 'AI drafting failed. Your raw notes are untouched.');
+    } finally {
+      setCompiling(false);
     }
   }
 
@@ -443,6 +484,18 @@ export default function EditorialStudio({
             )}
             <button
               type="button"
+              onClick={() => {
+                setCompileOpen((v) => !v);
+                setCompileError('');
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--color-gold)]/20 border border-[var(--color-gold)]/50 text-[var(--color-ink)] text-xs font-medium cursor-pointer"
+              title="Turn your raw notes or outline into a grounded, voice-checked draft (Graph A)"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--color-gold)]" />
+              Draft with AI
+            </button>
+            <button
+              type="button"
               onClick={openComposerForDraft}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--color-cobalt)]/40 bg-[var(--color-cobalt)]/10 text-[var(--color-cobalt)] text-xs font-medium cursor-pointer"
               title="Highlight text in the draft, then click to leave an AI rewrite note"
@@ -538,6 +591,107 @@ export default function EditorialStudio({
             </button>
           </div>
         </div>
+
+        {/* Draft with AI (Graph A Grounded Compiler) Drawer */}
+        {compileOpen && (
+          <div className="p-3.5 bg-[var(--color-parchment)]/85 border-b border-[var(--color-gold)]/50 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--color-gold)]" />
+                Turn these notes into a grounded, voice-checked draft
+              </span>
+              <button
+                type="button"
+                onClick={() => setCompileOpen(false)}
+                className="p-0.5 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[var(--color-ink-muted)] leading-relaxed">
+              Extracts verifiable claims from your current notes, checks your Stance Memory for
+              overlaps or evolution hooks, drafts in your voice contract, and runs deterministic
+              lint + grounding checks automatically. Your notes stay saved in Undo history.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={compileFormat}
+                onChange={(e) => {
+                  const fmt = e.target.value;
+                  setCompileFormat(fmt);
+                  if (fmt === 'short_post' && (lintReport?.word_count ?? 0) > 350) {
+                    setCompileAsNew(true);
+                  }
+                }}
+                className="bg-[var(--color-paper)] border border-[var(--color-border)] rounded-lg px-2.5 py-1.5 text-xs"
+              >
+                <option value="long_post">Substack Essay (Long Post)</option>
+                <option value="short_post">Substack Note (Short Post)</option>
+                <option value="thread">LinkedIn / X Thread</option>
+                <option value="carousel">Carousel Outline</option>
+              </select>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={compileAsNew}
+                  onChange={(e) => setCompileAsNew(e.target.checked)}
+                />
+                Save as a separate file (keep current draft intact)
+              </label>
+              <button
+                type="button"
+                disabled={compiling || !text.trim()}
+                onClick={handleCompileDraft}
+                className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--color-cobalt)] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {compiling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {compiling ? 'Compiling Draft...' : 'Generate Draft'}
+              </button>
+            </div>
+            {compileError && (
+              <div className="p-2 rounded-lg bg-[var(--color-terracotta)]/10 text-[var(--color-terracotta)]">
+                {compileError}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Compile Audit Summary Banner */}
+        {compileReport && (
+          <div className="p-3.5 bg-[var(--color-cobalt)]/8 border-b border-[var(--color-cobalt)]/25 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--color-cobalt)]">
+                Draft compiled ({compileReport.status}) · {compileReport.citations_count}/
+                {compileReport.claims_count} claims cited · Critic{' '}
+                {compileReport.critic_score != null ? compileReport.critic_score.toFixed(2) : 'n/a'}{' '}
+                · {compileReport.retry_count} retries · ${compileReport.token_cost_usd.toFixed(4)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCompileReport(null)}
+                className="p-0.5 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {compileReport.stance_hints?.length > 0 && (
+              <div className="space-y-1 text-[11px] text-[var(--color-ink)]">
+                <div className="font-semibold text-[var(--color-gold)]">Stance Memory Notes:</div>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {compileReport.stance_hints.map((h, idx) => (
+                    <li key={idx}>
+                      <span className="font-[var(--font-mono)]">[{h.kind}]</span> {h.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Publish & Stance Sync Banner */}
         {publishError && (

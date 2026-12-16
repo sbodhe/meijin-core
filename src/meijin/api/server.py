@@ -25,8 +25,13 @@ from meijin.editor.community_blurb import (
 from meijin.editor.formatter import polish_article_deterministic, polish_article_llm
 from meijin.editor.reviser import InlineComment, revise_draft_with_comments
 from meijin.graphs.attribution_graph import _compute_group_lift
-from meijin.graphs.compile_graph import DEFAULT_DRAFTS_DIR
+from meijin.graphs.compile_graph import (
+    DEFAULT_DRAFTS_DIR,
+    TargetFormat,
+    run_compile_graph,
+)
 from meijin.graphs.stance_graph import DEFAULT_CONFLICT_SIMILARITY, run_stance_graph
+from meijin.ingest.parser import parse_source_file
 from meijin.ingest.rss import FetchBytesFn, attach_stance_matches, fetch_feed_articles
 from meijin.linters.voice_linter import (
     DEFAULT_CONTRACT_PATH,
@@ -92,6 +97,12 @@ class DraftSaveRequest(BaseModel):
 class DraftPublishRequest(BaseModel):
     content: str | None = None
     similarity_threshold: float = Field(default=DEFAULT_CONFLICT_SIMILARITY, ge=0.0, le=1.0)
+
+
+class DraftCompileRequest(BaseModel):
+    content: str | None = None
+    target_format: TargetFormat = "long_post"
+    save_as_new_file: bool = False
 
 
 class ImageGenerateRequest(BaseModel):
@@ -507,6 +518,73 @@ def create_app(
             "new_stances": new_stances,
             "edges_created": result.edges_created,
             "evolved_stance_ids": result.evolved_stance_ids,
+            "token_cost_usd": result.token_cost_usd,
+        }
+
+    @app.post("/api/drafts/{filename}/compile")
+    async def compile_draft_api(
+        filename: str,
+        req: DraftCompileRequest | None = None,
+    ) -> dict[str, Any]:
+        safe = _validate_filename(filename)
+        if not safe.endswith(".md"):
+            safe = f"{safe}.md"
+        source_file = drafts_root / safe
+        if req is not None and req.content is not None:
+            source_file.write_text(req.content, encoding="utf-8")
+        if not source_file.exists():
+            raise HTTPException(status_code=404, detail="Draft not found.")
+
+        raw_text = _read_text_safe(source_file)
+        if not raw_text.strip():
+            raise HTTPException(status_code=400, detail="Add notes or an outline before drafting.")
+
+        target_format: TargetFormat = req.target_format if req is not None else "long_post"
+        save_as_new = req.save_as_new_file if req is not None else False
+        parsed = parse_source_file(source_file)
+        contract = load_voice_contract(contract_file)
+
+        try:
+            result = await run_compile_graph(
+                source=parsed,
+                contract=contract,
+                target_format=target_format,
+                db=db,
+                llm_client=llm_client_factory(),
+                drafts_dir=drafts_root / "_runs",
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        # Ensure generated draft keeps a clean Markdown H1 title if the source had one.
+        source_title = next(
+            (ln.strip() for ln in raw_text.splitlines() if ln.strip().startswith("# ")),
+            "",
+        )
+        compiled_text = result.draft_text.strip()
+        if source_title and not compiled_text.startswith("# "):
+            compiled_text = f"{source_title}\n\n{compiled_text}"
+        compiled_text = compiled_text.rstrip() + "\n"
+
+        out_name = safe
+        if save_as_new:
+            suffix = "note" if target_format == "short_post" else target_format
+            out_name = f"{source_file.stem}_{suffix}.md"
+        (drafts_root / out_name).write_text(compiled_text, encoding="utf-8")
+
+        return {
+            "filename": out_name,
+            "run_id": result.run_id,
+            "status": result.status,
+            "target_format": result.target_format,
+            "draft_text": compiled_text,
+            "claims_count": len(result.claims),
+            "citations_count": len(result.citations),
+            "stance_hints": [h.model_dump(mode="json") for h in result.stance_hints],
+            "lint_violations": [v.model_dump(mode="json") for v in result.lint_violations],
+            "critic_score": result.critic_score,
+            "grounding_passed": result.grounding_passed,
+            "retry_count": result.retry_count,
             "token_cost_usd": result.token_cost_usd,
         }
 
